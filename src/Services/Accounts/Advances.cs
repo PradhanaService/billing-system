@@ -9,8 +9,9 @@ namespace WaterBilling.Services.Accounts;
 //   - The receipt pays the ticked invoices; the rest stays on the supplier's account ("advance").
 //     In the ledger the whole ₹10,000 is credited to the supplier when it is received, so no entry is
 //     ever needed later: the supplier's balance simply shows ₹2,000 in their favour.
-//   - Each new invoice for that supplier is paid from the advance at once (oldest receipt first),
-//     so it shows Paid, or Part paid when the advance runs out.
+//   - Each new invoice for that supplier is paid from the advance at once (oldest receipt first), but
+//     only when the advance covers the WHOLE invoice (client decision, Nov 2026: no part payments).
+//     Otherwise the invoice stays Not paid and the advance waits.
 //   - Advance available = money of active receipts not yet matched to invoices, less any refunds paid
 //     back to the party (Payment > refund).
 public static class Advances
@@ -25,16 +26,16 @@ public static class Advances
         return Math.Max(0, receipts.Sum(r => r.Left) - refunds);
     }
 
-    // Pays as much of the invoice as the party's advance allows. Changes are added to db; the caller saves.
-    // Returns the amount taken from the advance.
+    // Pays the rest of the invoice from the party's advance, only if the advance covers all of it.
+    // Changes are added to db; the caller saves. Returns the amount taken from the advance (0 or the whole due).
     public static async Task<long> ApplyToAsync(AppDbContext db, Invoice invoice)
     {
         if (invoice.PaymentMode != InvoicePaymentMode.Credit || invoice.Status == InvoiceStatus.Cancelled) return 0;
         var partyId = invoice.BillToType == PartyType.Supplier ? invoice.SupplierId : invoice.CustomerId!.Value;
         var available = await AvailableAsync(db, invoice.BillToType, partyId);
         var due = invoice.AmountPaise - invoice.AllocatedPaise;
-        var toTake = Math.Min(available, due);
-        if (toTake <= 0) return 0;
+        if (due <= 0 || available < due) return 0;   // not enough for the whole trip: no part payment
+        var toTake = due;
 
         var taken = 0L;
         foreach (var (voucherId, left) in await ReceiptsWithMoneyLeftAsync(db, invoice.BillToType, partyId))
@@ -48,7 +49,7 @@ public static class Advances
             taken += part;
         }
         invoice.AllocatedPaise += taken;
-        invoice.Status = invoice.AllocatedPaise >= invoice.AmountPaise ? InvoiceStatus.Paid : InvoiceStatus.PartPaid;
+        invoice.Status = InvoiceStatus.Paid;
         return taken;
     }
 

@@ -49,7 +49,7 @@ public class AdvanceTests : BillingFixture
     }
 
     [Fact]
-    public async Task ADV_02_Next_Invoices_Are_Paid_From_The_Advance_Until_It_Runs_Out()
+    public async Task ADV_02_Next_Invoices_Are_Paid_From_The_Advance_Only_When_It_Covers_The_Whole_Trip()
     {
         await Rcp.CreateAsync(new ReceiptForm { PartyId = Supplier, Amount = 400 });   // nothing pending: all ₹400 is advance
 
@@ -59,11 +59,10 @@ public class AdvanceTests : BillingFixture
 
         Assert.Equal((15000L, InvoiceStatus.Paid), (Get(first).AllocatedPaise, Get(first).Status));
         Assert.Equal((15000L, InvoiceStatus.Paid), (Get(second).AllocatedPaise, Get(second).Status));
-        Assert.Equal((10000L, InvoiceStatus.PartPaid), (Get(third).AllocatedPaise, Get(third).Status));   // ₹100 left of the advance
-        Assert.Equal(0, await Advance());
-        var fourth = await Trip(150);
-        Assert.Equal((0L, InvoiceStatus.Posted), (Get(fourth).AllocatedPaise, Get(fourth).Status));       // Not paid
-        Assert.Equal(5000 + 15000, await Balance());                    // owes ₹50 + ₹150
+        Assert.Equal((0L, InvoiceStatus.Posted), (Get(third).AllocatedPaise, Get(third).Status));    // ₹100 left is not enough: Not paid
+        Assert.Equal(10000, await Advance());                           // the ₹100 waits
+        Assert.Equal(15000 - 10000, await Balance());                   // owes ₹150 for the third trip, less the ₹100 advance
+        using (var check = Db.NewContext()) Assert.DoesNotContain(check.Invoices, i => i.Status == InvoiceStatus.PartPaid);   // never part paid
         using (var db = Db.NewContext()) Assert.All(db.ReceiptAllocations, a => Assert.True(a.FromAdvance));
         Me.User = Db.AddUser(UserRole.Admin);
         var log = (await new WaterBilling.Services.Admin.ActivityLogService(Db, Me, Db.Clock).SearchAsync(new(Day, Day, Text: "PaidFromAdvance")));
@@ -80,7 +79,7 @@ public class AdvanceTests : BillingFixture
 
         Me.User = Db.AddUser(UserRole.Admin);
         var report = await Svc.TripReports.BuildAsync(new ReportFilter(Day, Day));
-        Assert.Equal((30000L, 20000L, 10000L), (report.BillPaise, report.ReceivedPaise, report.OutstandingPaise));
+        Assert.Equal((30000L, 15000L, 15000L), (report.BillPaise, report.ReceivedPaise, report.OutstandingPaise));   // ₹50 left is not used
     }
 
     [Fact]
