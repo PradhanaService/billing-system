@@ -27,6 +27,7 @@ public sealed record StatementSubject(StatementKind Kind, long Id, string Name);
 // differs, so a supplier, its vehicles and the trial balance can never disagree (principle 2).
 public class StatementService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser currentUser)
 {
+    // The parties, vehicles or ledgers a statement can be made for.
     public async Task<IReadOnlyList<StatementSubject>> SubjectsAsync(StatementKind kind)
     {
         await currentUser.RequireAsync(Permission.StatementsView);
@@ -41,6 +42,7 @@ public class StatementService(IDbContextFactory<AppDbContext> dbFactory, ICurren
         };
     }
 
+    // A statement: opening balance, entries, period totals and closing balance, all from the ledger.
     public async Task<Statement?> GetAsync(StatementRequest req)
     {
         await currentUser.RequireAsync(Permission.StatementsView);

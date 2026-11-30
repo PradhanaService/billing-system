@@ -13,7 +13,7 @@ namespace WaterBilling.Services.Masters;
 // opening balance posted once on creation, delete only without vehicles or history, every change recorded.
 
 public sealed record SupplierRow(long Id, string Name, string ShortName, string? ContactPerson, string Phone,
-    RecordStatus Status, int VehicleCount);
+    RecordStatus Status, int VehicleCount, string? Address = null);
 
 // Supplier Master form (FR-VM-01). Opening balance can only be entered when creating.
 public sealed class SupplierForm
@@ -41,6 +41,7 @@ public sealed class SupplierForm
 
 public class SupplierService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser currentUser, TimeProvider clock, LedgerPoster poster)
 {
+    // Supplier Master list with search and Active/Inactive filter.
     public async Task<IReadOnlyList<SupplierRow>> SearchAsync(string? text, StatusFilter filter)
     {
         await currentUser.RequireAsync(Permission.MastersView);
@@ -60,7 +61,7 @@ public class SupplierService(IDbContextFactory<AppDbContext> dbFactory, ICurrent
         }
         return await query.OrderBy(s => s.Name)
             .Select(s => new SupplierRow(s.Id, s.Name, s.ShortName, s.ContactPerson, s.Phone, s.Status,
-                db.Vehicles.Count(v => v.SupplierId == s.Id && !v.IsDeleted)))
+                db.Vehicles.Count(v => v.SupplierId == s.Id && !v.IsDeleted), s.Address))
             .ToListAsync();
     }
 
@@ -74,6 +75,7 @@ public class SupplierService(IDbContextFactory<AppDbContext> dbFactory, ICurrent
         return rows.Select(r => (r.Id, r.Name)).ToList();
     }
 
+    // One supplier, ready for the edit form.
     public async Task<SupplierForm?> GetAsync(long id)
     {
         await currentUser.RequireAsync(Permission.MastersView);
@@ -87,6 +89,7 @@ public class SupplierService(IDbContextFactory<AppDbContext> dbFactory, ICurrent
         };
     }
 
+    // Adds a supplier (name unique, phone required); an opening balance is posted once.
     public async Task<Result<long>> CreateAsync(SupplierForm form)
     {
         var me = await currentUser.RequireAsync(Permission.MastersEdit);
@@ -117,6 +120,7 @@ public class SupplierService(IDbContextFactory<AppDbContext> dbFactory, ICurrent
         return Result<long>.Success(supplier.Id);
     }
 
+    // Saves changes to a supplier (the opening balance cannot change); logged with before/after.
     public async Task<Result> UpdateAsync(long id, SupplierForm form)
     {
         var me = await currentUser.RequireAsync(Permission.MastersEdit);
@@ -135,7 +139,7 @@ public class SupplierService(IDbContextFactory<AppDbContext> dbFactory, ICurrent
     }
 
     // FR-VM-08: delete only a supplier with no history; otherwise the screen offers Inactive.
-    // Soft delete: the record is hidden, not removed. It can be restored from Recovery for 30 days.
+    // Soft delete: the record is hidden, not removed. It can be restored from the Recycle Bin for 30 days.
     // deletedBy: the sales person chosen in "Deleted by" (Sales login); ignored on the Admin login.
     public async Task<Result> DeleteAsync(long id, long? deletedBy = null)
     {
@@ -149,7 +153,7 @@ public class SupplierService(IDbContextFactory<AppDbContext> dbFactory, ICurrent
             return Result.Fail("This supplier has vehicles or transactions, so it cannot be deleted. Set it to Inactive instead.");
 
         RecoveryService.MarkDeleted(supplier, me, Now, deletedBy);
-        ActivityLogger.Add(db, Now, me, ActivityCategory.Master, "SUPPLIER_DELETED", nameof(Supplier), id, before: Snapshot(supplier), reason: $"Deleted by {who.Value}");
+        ActivityLogger.Add(db, Now, me, ActivityCategory.Master, "SUPPLIER_DELETED", nameof(Supplier), id, before: Snapshot(supplier), reason: $"Deleted by {who.Value}", doneBy: who.Value);
         return await SaveAsync(db);
     }
 

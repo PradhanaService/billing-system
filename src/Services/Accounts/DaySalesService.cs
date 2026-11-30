@@ -27,6 +27,7 @@ public sealed record DayView(DateOnly Date, BusinessDayStatus Status, long Openi
 public class DaySalesService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser currentUser, TimeProvider clock,
     LedgerPoster poster, BusinessCalendar calendar)
 {
+    // Today's business date (6 PM to 6 PM day).
     public DateOnly Today() => calendar.Today();
 
     // View Day Sales (FR-DAY-02): Day Opening, Daily Transactions, Day Closing.

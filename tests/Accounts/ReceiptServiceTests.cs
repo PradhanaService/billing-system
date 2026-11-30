@@ -11,11 +11,11 @@ public class ReceiptServiceTests : BillingFixture
 {
     private ReceiptService Rcp => Svc.Receipts;
 
-    private async Task<long> CreditInvoiceAsync(long vehicle, decimal volume = 0) =>
+    private async Task<long> CreditInvoiceAsync(long vehicle) =>
         (await Svc.Invoices.CreateAsync(new InvoiceForm
-        {
+        { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM",
             SalesPersonId = Seller,
-            VehicleId = vehicle, Rate = vehicle == TripVehicle ? 150 : 12.35m, VolumeKl = volume,
+            VehicleId = vehicle, Rate = vehicle == TripVehicle ? 150 : 129.68m,
         })).Value;
 
     private ReceiptForm Form(decimal amount, PaymentMode mode = PaymentMode.Cash, string? reference = null) =>
@@ -36,13 +36,16 @@ public class ReceiptServiceTests : BillingFixture
     [Theory]
     [InlineData(PaymentMode.Bank)]
     [InlineData(PaymentMode.Upi)]
-    public async Task FR_TXN_03_Reference_Required_For_Bank_And_Upi(PaymentMode mode)
+    // Client decision (Nov 2026, final design): no Reference No. box; Bank and UPI receipts save without one.
+    // A reference that is given is still stored.
+    public async Task FR_TXN_03_Reference_Is_Optional_For_Bank_And_Upi(PaymentMode mode)
     {
-        Assert.False((await Rcp.CreateAsync(Form(100, mode))).Ok);
-        Assert.True((await Rcp.CreateAsync(Form(100, mode, "UTR123"))).Ok);
+        Assert.True((await Rcp.CreateAsync(Form(100, mode))).Ok);
+        var withRef = (await Rcp.CreateAsync(Form(100, mode, "UTR123"))).Value;
 
         using var ctx = Db.NewContext();
-        Assert.Equal(10000, await LedgerQueries.AccountBalanceAsync(ctx, SystemAccounts.ForMode(mode)));
+        Assert.Equal(20000, await LedgerQueries.AccountBalanceAsync(ctx, SystemAccounts.ForMode(mode)));
+        Assert.Equal("UTR123", ctx.Vouchers.Single(v => v.Id == withRef).ReferenceNo);
     }
 
     [Theory]
@@ -52,56 +55,59 @@ public class ReceiptServiceTests : BillingFixture
         Assert.False((await Rcp.CreateAsync(Form(amount))).Ok);
 
     [Fact]
-    public async Task FR_TXN_09_Allocates_Oldest_First_And_Keeps_Remainder_Unallocated()
+    public async Task FR_TXN_09_Pays_Whole_Invoices_Oldest_First_And_Keeps_The_Rest_As_Advance()
     {
         var inv1 = await CreditInvoiceAsync(TripVehicle);                 // 150.00
-        var inv2 = await CreditInvoiceAsync(VolumeVehicle, 10);           // 123.50
+        var inv2 = await CreditInvoiceAsync(VolumeVehicle);               // 129.68
         var inv3 = await CreditInvoiceAsync(TripVehicle);                 // 150.00
 
-        var preview = await Rcp.PreviewAllocationAsync(PartyType.Supplier, Supplier, 20000);
-        Assert.Equal([15000L, 5000L], preview.Select(p => p.AllocatedPaise));
-
-        await Rcp.CreateAsync(Form(200));                                 // pays inv1 fully, inv2 by 50.00
-        await Rcp.CreateAsync(Form(300));                                 // 73.50 to inv2, 150 to inv3, 76.50 on account
+        await Rcp.CreateAsync(Form(200));                                 // pays inv1; 50.00 cannot pay inv2 in full: advance
+        using (var mid = Db.NewContext())
+            Assert.Equal((0L, InvoiceStatus.Posted), (mid.Invoices.Single(i => i.Id == inv2).AllocatedPaise, mid.Invoices.Single(i => i.Id == inv2).Status));
+        await Rcp.CreateAsync(Form(300));                                 // pays inv2 (129.68) and inv3 (150); 20.32 more advance
 
         using var ctx = Db.NewContext();
         var statuses = ctx.Invoices.OrderBy(i => i.InvoiceNo).Select(i => new { i.Status, i.AllocatedPaise }).ToList();
         Assert.All(statuses, s => Assert.Equal(InvoiceStatus.Paid, s.Status));
-        Assert.Equal(-7650, await LedgerQueries.PartyBalanceAsync(ctx, PartyType.Supplier, Supplier));
+        Assert.Equal(-7032, await LedgerQueries.PartyBalanceAsync(ctx, PartyType.Supplier, Supplier));
         var (total, vehicles, unallocated) = await LedgerQueries.SupplierSplitAsync(ctx, Supplier);
         Assert.Equal(0, vehicles);                // each vehicle is fully paid
-        Assert.Equal(-7650, unallocated);         // the advance sits on the supplier, not a vehicle
+        Assert.Equal(-7032, unallocated);         // the advance sits on the supplier, not a vehicle
         Assert.Equal(total, vehicles + unallocated);   // FR-LED-08
     }
 
     [Fact]
-    public async Task FR_TXN_10_Part_Payment_Moves_Vehicle_Balance()
+    public async Task FR_TXN_10_Less_Than_The_Oldest_Invoice_Is_Kept_As_Advance_Not_Part_Paid()
     {
         await CreditInvoiceAsync(TripVehicle);
         await Rcp.CreateAsync(Form(100));
 
         using var ctx = Db.NewContext();
-        Assert.Equal(5000, await LedgerQueries.LastVehicleRunningBalanceAsync(ctx, SystemAccounts.SupplierReceivables, Supplier, null, TripVehicle));
-        Assert.Equal(InvoiceStatus.PartPaid, ctx.Invoices.Single().Status);
+        Assert.Equal(InvoiceStatus.Posted, ctx.Invoices.Single().Status);    // still Not paid
+        Assert.Equal(15000, await LedgerQueries.LastVehicleRunningBalanceAsync(ctx, SystemAccounts.SupplierReceivables, Supplier, null, TripVehicle));
+        Assert.Equal(5000, await LedgerQueries.PartyBalanceAsync(ctx, PartyType.Supplier, Supplier));   // owes 150 - 100 advance
+        Assert.Equal(10000, await Rcp.AdvanceAvailableAsync(PartyType.Supplier, Supplier));
     }
 
     [Fact]
     public async Task Cash_Invoices_Are_Not_Allocated_Again()
     {
-        await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash });
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash });
 
-        Assert.Empty(await Rcp.PreviewAllocationAsync(PartyType.Supplier, Supplier, 10000));
+        Assert.Empty(await Rcp.PendingInvoicesAsync(PartyType.Supplier, Supplier));
     }
 
     [Fact]
     public async Task Customer_Receipt_Pays_Customer_Invoices_Only()
     {
         await CreditInvoiceAsync(TripVehicle);   // supplier's invoice
-        await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, BillToType = PartyType.Customer, CustomerId = Customer });
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, BillToType = PartyType.Customer, CustomerId = Customer });
 
-        var preview = await Rcp.PreviewAllocationAsync(PartyType.Customer, Customer, 100000);
+        Assert.True((await Rcp.CreateAsync(new ReceiptForm { PartyType = PartyType.Customer, PartyId = Customer, Amount = 1000 })).Ok);
 
-        Assert.Equal("INV-2", Assert.Single(preview).InvoiceNo);
+        using var ctx = Db.NewContext();
+        Assert.Equal(InvoiceStatus.Paid, ctx.Invoices.Single(i => i.DisplayNo == "2").Status);     // the customer's invoice
+        Assert.Equal(InvoiceStatus.Posted, ctx.Invoices.Single(i => i.DisplayNo == "1").Status);   // the supplier's is untouched
     }
 
     [Fact]
@@ -167,7 +173,7 @@ public class ReceiptServiceTests : BillingFixture
     public async Task Ledger_Stays_Balanced_After_Many_Operations()
     {
         await CreditInvoiceAsync(TripVehicle);
-        await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash });
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash });
         var r = (await Rcp.CreateAsync(Form(99.99m))).Value;
         Me.User = Db.AddUser(UserRole.Admin);
         await Rcp.CancelAsync(r, "test", 1);

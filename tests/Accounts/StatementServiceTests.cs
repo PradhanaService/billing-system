@@ -18,9 +18,9 @@ public class StatementServiceTests : BillingFixture
     // and cancel day 1's invoice (reversal dated day 2, value date day 1).
     private async Task<long> BuildHistoryAsync()
     {
-        var first = (await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 })).Value;
+        var first = (await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 })).Value;
         Db.Clock.Advance(TimeSpan.FromDays(1));
-        await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 });
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 });
         var inv = (await Svc.Invoices.GetAsync(first))!;
         await Svc.Invoices.CancelAsync(first, "Wrong vehicle", inv.Version);
         await Svc.Receipts.CreateAsync(new ReceiptForm { PartyType = PartyType.Supplier, PartyId = Supplier, Amount = 100 });
@@ -66,7 +66,7 @@ public class StatementServiceTests : BillingFixture
         Assert.Single(byDate.Lines);                      // only the invoice was entered on day 1
         Assert.Equal(2, byValue.Lines.Count);             // the reversal belongs to day 1
         Assert.Equal(0, byValue.ClosingPaise);
-        Assert.Contains("Reversal of INV-1", byValue.Lines[1].Particulars);
+        Assert.Contains("Reversal of 1", byValue.Lines[1].Particulars);
     }
 
     [Fact]

@@ -12,16 +12,16 @@ public class OutstandingServiceTests : BillingFixture
 {
     private long _advanceSupplier;
 
-    // Sangeetha: two credit trips of 150, paid 100 -> owes 200 (INV-1 part paid, INV-2 unpaid).
+    // Sangeetha: two credit trips of 150, paid 100 -> owes 200 (invoice 1 part paid, invoice 2 unpaid).
     // Meena (customer): one credit trip of 150 -> owes 150.
     // Kaveri: opening balance 500 Cr (paid in advance) -> we owe 500.
     private async Task SetUpAsync()
     {
-        await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 });
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 });
         Db.Clock.Advance(TimeSpan.FromDays(1));
-        await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 });
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 });
         await Svc.Receipts.CreateAsync(new ReceiptForm { PartyType = PartyType.Supplier, PartyId = Supplier, Amount = 100 });
-        await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, BillToType = PartyType.Customer, CustomerId = Customer });
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, BillToType = PartyType.Customer, CustomerId = Customer });
         _advanceSupplier = (await Svc.Suppliers.CreateAsync(new SupplierForm
         {
             Name = "Kaveri Tankers", ShortName = "Kaveri", Phone = "9123456780", OpeningBalance = 500, OpeningBalanceSide = BalanceSide.Cr,
@@ -60,8 +60,8 @@ public class OutstandingServiceTests : BillingFixture
 
         var invoices = await Svc.Outstanding.OpenInvoicesAsync(PartyType.Supplier, Supplier);
 
-        Assert.Equal(["INV-1", "INV-2"], invoices.Select(i => i.InvoiceNo));
-        Assert.Equal((15000L, 10000L, 5000L), (invoices[0].AmountPaise, invoices[0].PaidPaise, invoices[0].DuePaise));
+        Assert.Equal(["1", "2"], invoices.Select(i => i.InvoiceNo));
+        Assert.Equal((15000L, 0L, 15000L), (invoices[0].AmountPaise, invoices[0].PaidPaise, invoices[0].DuePaise));   // ₹100 is an advance, not a part payment
         Assert.Equal((15000L, 0L, 15000L), (invoices[1].AmountPaise, invoices[1].PaidPaise, invoices[1].DuePaise));
         Assert.Equal("TN 38 M 3", invoices[0].VehicleNo);
     }
@@ -69,7 +69,7 @@ public class OutstandingServiceTests : BillingFixture
     [Fact]
     public async Task Paid_Up_Parties_And_Cash_Sales_Do_Not_Appear()
     {
-        await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash });
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash });
 
         var s = await Svc.Outstanding.GetAsync();
 

@@ -56,6 +56,7 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
             .OrderBy(l => l.IsPartyRefund).ThenBy(l => l.Name).ToList();
     }
 
+    // Cash in the drawer now (Cash in Hand ledger balance).
     public async Task<long> CashInHandAsync()
     {
         await currentUser.RequireAsync(Permission.PaymentCreate);
@@ -73,6 +74,7 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
             : await LedgerQueries.AccountBalanceAsync(db, accountId);
     }
 
+    // The number the next payment will get, shown before saving.
     public async Task<string> PeekNextNumberAsync()
     {
         await currentUser.RequireAsync(Permission.PaymentCreate);
@@ -81,12 +83,12 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return s.Prefix + s.NextNo;
     }
 
+    // Saves a payment (expense P4 or refund to a party P5) and posts it, in one transaction.
     public async Task<Result<long>> CreateAsync(PaymentForm form)
     {
         var me = await currentUser.RequireAsync(Permission.PaymentCreate);
         if (FormValidator.FirstError(form) is { } error) return Result<long>.Fail(error);
-        if (form.Mode != PaymentMode.Cash && string.IsNullOrWhiteSpace(form.ReferenceNo))
-            return Result<long>.Fail("Reference No. is required for Bank and UPI payments.");
+        // Client decision (Nov 2026): no Reference No. on payments; the field stays optional for old data.
 
         var amount = Money.FromRupees(form.Amount);
         await using var db = await dbFactory.CreateDbContextAsync();
@@ -175,6 +177,7 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return Result<long>.Success(voucher.Id);
     }
 
+    // Cancels a payment with a reason: a reversal is posted (never deleted).
     public async Task<Result> CancelAsync(long voucherId, string reason, int version)
     {
         var me = await currentUser.RequireAsync(Permission.PaymentCancel);
@@ -204,8 +207,9 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return Result.Success();
     }
 
-    // FR-TXN-12: Payment History.
-    public async Task<IReadOnlyList<PaymentRow>> HistoryAsync(DateOnly fromDate, DateOnly toDate, PaymentMode? mode = null, VoucherStatus? status = null)
+    // FR-TXN-12: Payment History. accountId: only payments for that ledger (client request, Nov 2026).
+    public async Task<IReadOnlyList<PaymentRow>> HistoryAsync(DateOnly fromDate, DateOnly toDate, PaymentMode? mode = null, VoucherStatus? status = null,
+        long? accountId = null)
     {
         await currentUser.RequireAsync(Permission.PaymentCreate);
         await using var db = await dbFactory.CreateDbContextAsync();
@@ -213,6 +217,7 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
             from v in db.Vouchers
             where v.Type == VoucherType.Payment && v.VoucherDate >= fromDate && v.VoucherDate <= toDate
                 && (mode == null || v.Mode == mode) && (status == null || v.Status == status)
+                && (accountId == null || v.PurposeAccountId == accountId)
             join a in db.Accounts on v.PurposeAccountId equals a.Id
             join veh in db.Vehicles on v.VehicleId equals veh.Id into vj
             from veh in vj.DefaultIfEmpty()

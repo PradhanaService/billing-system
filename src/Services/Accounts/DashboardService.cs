@@ -29,6 +29,7 @@ public sealed record DashboardData(
 // use today's business day (FR-DASH-08).
 public class DashboardService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser currentUser, BusinessCalendar calendar)
 {
+    // All Dashboard figures: month figures for the chosen month, "today" figures for today's business day.
     public async Task<DashboardData> GetAsync(int? year = null, int? month = null)
     {
         await currentUser.RequireAsync(Permission.DashboardView);
