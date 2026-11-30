@@ -48,6 +48,7 @@ public class TripReportService(IDbContextFactory<AppDbContext> dbFactory, ICurre
 {
     public const string Name = "Vehicle Trip Report";
 
+    // Builds the Vehicle Trip Report for the filters (all suppliers, one supplier or one vehicle).
     public async Task<TripReport> BuildAsync(ReportFilter f)
     {
         await currentUser.RequireAsync(Permission.ReportsView);

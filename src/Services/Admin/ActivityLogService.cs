@@ -22,6 +22,7 @@ public class ActivityLogService(IDbContextFactory<AppDbContext> dbFactory, ICurr
 {
     public const int MaxRows = 500;
 
+    // Activity Log search (Admin only); the search itself is logged.
     public async Task<IReadOnlyList<ActivityRow>> SearchAsync(ActivityFilter f)
     {
         var me = await currentUser.RequireAsync(Permission.ActivityLogView);

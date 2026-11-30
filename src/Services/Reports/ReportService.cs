@@ -41,6 +41,7 @@ public class ReportService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUs
         _ => "Cash Book",
     };
 
+    // Builds one of the older reports as a table (same table for screen and PDF).
     public async Task<ReportTable> BuildAsync(ReportKind kind, ReportFilter f)
     {
         await currentUser.RequireAsync(Permission.ReportsView);

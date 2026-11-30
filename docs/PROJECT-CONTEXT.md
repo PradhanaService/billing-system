@@ -281,7 +281,10 @@ page headers, cards and section titles; Regular in buttons.
   Not paid and the advance waits. Matches made this way are `ReceiptAllocation.FromAdvance = true`
   ("Paid · Receipt N (from advance)" on Invoice Display).
 - Advance available = active receipts' unmatched money − refunds paid back to the party (Payment > refund).
-- Supplier with nothing pending: the whole amount is an advance.
+- Supplier with nothing pending: the whole amount is an advance. (In the service, a receipt with nothing
+  ticked pays **whole** open invoices oldest first and keeps the rest as an advance; never part paid.)
+- The Vehicle Trip Report's outstanding adds up unpaid invoices; the ledger balance also nets off any waiting
+  advance (report outstanding − advance = ledger balance).
 - No Reference No. box. Receipt numbers shown as plain numbers.
 - Receipt History pop-up: invoices paid, "Advance not yet used: ₹X", cancel with reason
   (reverses and un-matches everything it paid).
@@ -358,7 +361,8 @@ Enums are stored as text (e.g. `Role = 'Admin'`, `Status = 'Active'`).
 - Test helpers: `tests/Data/TestDatabase.cs` (in-memory SQLite with the real migrations; clock fixed at
   05/11/2026 10:00 UTC), `TestServices`, `tests/Billing/BillingFixture.cs`, `tests/Ui/UiTest.cs`,
   `tests/TestAppFactory.cs`.
-- Test reports: `docs/test-report-design-v2.html` (Design v2 build), `docs/test-report.md` (older rounds).
+- Test reports: `docs/master-test-report.md` (final master test and code review, 30/11/2026),
+  `docs/test-report-design-v2.html` (Design v2 build), `docs/test-report.md` (older rounds).
 - Not yet done: install on a real Windows PC / second computer by the developer each release.
 
 ---

@@ -15,6 +15,7 @@ public sealed record MeterReadings(long? Start1, long? End1, long? Start2, long?
 
 public static class TripDetails
 {
+    // Turns the picked dates and typed times into UTC times; checks Out is not before In.
     public static Result<TripTimes> Times(DateOnly? inDate, string? inTime, DateOnly? outDate, string? outTime)
     {
         if (!TryOne("In Time", inDate, inTime, out var inUtc, out var error)) return Result<TripTimes>.Fail(error!);
@@ -33,6 +34,7 @@ public static class TripDetails
         return times;
     }
 
+    // Checks typed start/end readings (both given, end not lower, one decimal) and turns them into tenths.
     public static Result<MeterReadings> Meters(decimal? s1, decimal? e1, decimal? s2, decimal? e2, decimal? s3, decimal? e3)
     {
         var values = new long?[6];

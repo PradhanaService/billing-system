@@ -27,6 +27,7 @@ public sealed record OpenInvoiceRow(long InvoiceId, string InvoiceNo, DateOnly D
 // figures can never disagree. Unpaid invoices come from the invoices and their receipt allocations.
 public class OutstandingService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser currentUser)
 {
+    // Who owes us (Dr) and who has paid in advance (Cr), with totals, from the ledger.
     public async Task<OutstandingSummary> GetAsync(OutstandingFilter filter = OutstandingFilter.All, string? search = null)
     {
         await currentUser.RequireAsync(Permission.StatementsView);
@@ -47,6 +48,7 @@ public class OutstandingService(IDbContextFactory<AppDbContext> dbFactory, ICurr
         return new OutstandingSummary(rows, owedToUs, weOwe, owedToUs - weOwe);
     }
 
+    // A party's unpaid invoices: billed, received and still due.
     public async Task<IReadOnlyList<OpenInvoiceRow>> OpenInvoicesAsync(PartyType partyType, long partyId)
     {
         await currentUser.RequireAsync(Permission.StatementsView);

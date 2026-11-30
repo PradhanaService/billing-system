@@ -178,23 +178,28 @@ public class FullDayIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task INT_03_Editing_A_Part_Paid_Invoice_Moves_The_Payment_To_The_Corrected_Copy()
+    public async Task INT_03_Editing_A_Paid_Invoice_To_A_Higher_Rate_Leaves_Only_The_Difference_Due()
     {
         var shop = await OpenShopAsync();
-        var inv = (await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = shop.Ravi, VehicleId = shop.A1, Rate = 150 })).Value;
-        await S.Receipts.CreateAsync(new ReceiptForm { PartyType = PartyType.Supplier, PartyId = shop.Sangeetha, Amount = 100 });   // part pays, oldest first
-        Assert.Equal(PayState.PartPaid, PayStates.For(await InvoiceRowAsync(inv)));
+        var inv = (await S.Invoices.CreateAsync(new InvoiceForm { InDate = Day, InTime = "09:00 AM", OutDate = Day, OutTime = "09:30 AM", SalesPersonId = shop.Ravi, VehicleId = shop.A1, Rate = 150 })).Value;
+        Assert.True((await S.Receipts.CreateAsync(new ReceiptForm { PartyType = PartyType.Supplier, PartyId = shop.Sangeetha, Amount = 150, InvoiceIds = [inv] })).Ok);
+        Assert.Equal(PayState.Paid, PayStates.For(await InvoiceRowAsync(inv)));
 
         var old = (await S.Invoices.GetAsync(inv))!;
-        var copyId = (await S.Invoices.ReviseAsync(inv, new InvoiceRevision { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM",  EditedBySalesPersonId = shop.Kumar, CapacityLitres = 15000, Rate = 160, Version = old.Version })).Value;
+        var same = (await S.Invoices.ReviseAsync(inv, new InvoiceRevision { InDate = Day, InTime = "09:00 AM", OutDate = Day, OutTime = "09:30 AM",
+            EditedBySalesPersonId = shop.Kumar, CapacityLitres = 15000, Rate = 160, Version = old.Version })).Value;
 
-        Assert.Equal(PayState.PartPaid, PayStates.For(await InvoiceRowAsync(copyId)));
+        Assert.Equal(inv, same);                                                    // same invoice and number
         var report = await S.TripReports.BuildAsync(new ReportFilter(Day, Day));
-        Assert.Equal((16000L, 10000L, 6000L), (report.BillPaise, report.ReceivedPaise, report.OutstandingPaise));
+        Assert.Equal((16000L, 15000L, 1000L), (report.BillPaise, report.ReceivedPaise, report.OutstandingPaise));
+        var due = (await S.Receipts.PendingInvoicesAsync(PartyType.Supplier, shop.Sangeetha)).Single();
+        Assert.Equal(1000, due.DuePaise);                                           // the ₹10 difference can be received with a receipt
+        Assert.True((await S.Receipts.CreateAsync(new ReceiptForm { PartyType = PartyType.Supplier, PartyId = shop.Sangeetha, Amount = 10, InvoiceIds = [inv] })).Ok);
+        Assert.Equal(PayState.Paid, PayStates.For(await InvoiceRowAsync(inv)));
         using var h = Ctx();
         Balanced(h);
-        Assert.Equal(6000, await LedgerQueries.PartyBalanceAsync(h.Db, PartyType.Supplier, shop.Sangeetha));
-        Assert.Equal(15000, h.Db.Invoices.Single(i => i.Id == copyId).CapacityLitres);
+        Assert.Equal(0, await LedgerQueries.PartyBalanceAsync(h.Db, PartyType.Supplier, shop.Sangeetha));
+        Assert.Equal(15000, h.Db.Invoices.Single(i => i.Id == inv).CapacityLitres);
     }
 
     [Fact]

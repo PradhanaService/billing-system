@@ -33,6 +33,7 @@ public sealed class CustomerForm
 // Customer Master (FR-VM-11). Same rules as suppliers, fewer fields.
 public class CustomerService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser currentUser, TimeProvider clock, LedgerPoster poster)
 {
+    // Customer list with search and Active/Inactive filter (kept for older data; no screen now).
     public async Task<IReadOnlyList<CustomerRow>> SearchAsync(string? text, StatusFilter filter)
     {
         await currentUser.RequireAsync(Permission.MastersView);
@@ -52,6 +53,7 @@ public class CustomerService(IDbContextFactory<AppDbContext> dbFactory, ICurrent
             .Select(c => new CustomerRow(c.Id, c.Name, c.Phone, c.Address, c.Status)).ToListAsync();
     }
 
+    // Active customers, for drop-downs.
     public async Task<IReadOnlyList<(long Id, string Name)>> ListActiveAsync()
     {
         await currentUser.RequireAsync(Permission.MastersView);
@@ -61,6 +63,7 @@ public class CustomerService(IDbContextFactory<AppDbContext> dbFactory, ICurrent
         return rows.Select(r => (r.Id, r.Name)).ToList();
     }
 
+    // One customer, ready for the edit form.
     public async Task<CustomerForm?> GetAsync(long id)
     {
         await currentUser.RequireAsync(Permission.MastersView);
@@ -73,6 +76,7 @@ public class CustomerService(IDbContextFactory<AppDbContext> dbFactory, ICurrent
         };
     }
 
+    // Adds a customer (name unique); an opening balance is posted once.
     public async Task<Result<long>> CreateAsync(CustomerForm form)
     {
         var me = await currentUser.RequireAsync(Permission.MastersEdit);
@@ -102,6 +106,7 @@ public class CustomerService(IDbContextFactory<AppDbContext> dbFactory, ICurrent
         return Result<long>.Success(customer.Id);
     }
 
+    // Saves changes to a customer (the opening balance cannot change).
     public async Task<Result> UpdateAsync(long id, CustomerForm form)
     {
         var me = await currentUser.RequireAsync(Permission.MastersEdit);
@@ -121,7 +126,7 @@ public class CustomerService(IDbContextFactory<AppDbContext> dbFactory, ICurrent
     }
 
     // Only a customer with no transactions.
-    // Soft delete: the record is hidden, not removed. It can be restored from Recovery for 30 days.
+    // Soft delete: the record is hidden, not removed. It can be restored from the Recycle Bin for 30 days.
     // deletedBy: the sales person chosen in "Deleted by" (Sales login); ignored on the Admin login.
     public async Task<Result> DeleteAsync(long id, long? deletedBy = null)
     {

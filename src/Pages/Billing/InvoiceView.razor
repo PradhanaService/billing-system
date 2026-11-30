@@ -6,8 +6,9 @@
 @inject NavigationManager Nav
 
 @* One invoice, read-only, with Previous / Next, Print (PDF) and Cancel.
-   A saved invoice is never edited: cancelling needs a reason, posts a reversal and keeps the number;
-   then a new, correct invoice is made. *@
+   Cancelling needs a reason, posts a reversal and keeps the number. Corrections are made with Edit
+   (Invoice Display), which saves them on the same invoice. Invoices edited before 30/11/2026 may show
+   "corrected copy" notes: that was the earlier way of editing. *@
 
 <PageTitle>Invoice @_inv?.DisplayNo</PageTitle>
 

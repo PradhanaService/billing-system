@@ -277,8 +277,8 @@
                 @* Correcting a saved invoice's readings: the invoices before and after it on the same meter follow. *@
                 <div class="meter-edit" id="meteredit">
                     <p class="muted small">Only End readings can be changed. A changed End reading also becomes the Start reading of the next
-                        invoice on that meter. To fix a Start reading, correct the End reading of the previous invoice. Clear an End reading to take
-                        that meter off this invoice.</p>
+                        invoice on that meter. To fix a Start reading, correct the End reading of the previous invoice. Clear an End reading
+                        (or make it equal to the Start) to take that meter off this invoice.</p>
                     @if (IsAdmin)
                     {
                         <label class="check-line"><input type="checkbox" id="mreplaced" @bind="_meterEdit.MeterReplaced" /> Meter replaced or reset: let me type new Start readings (Admin)</label>
@@ -374,7 +374,8 @@
         ApplyMeterStarts(old);
     }
 
-    // Each meter's Start reading = its End reading on the last invoice (unless the user already typed another).
+    // Each meter's Start (and, pre-filled, its End) = its End reading on the last invoice, unless the user
+    // already typed something else.
     private IReadOnlyList<MeterStart> _starts = [];
     private void ApplyMeterStarts(IReadOnlyList<MeterStart>? previous = null)
     {
@@ -425,12 +426,12 @@
 
     private static PayState StateOf(InvoiceDetail d) => PayStates.For(d.Status, d.PaymentMode, d.AmountPaise, d.AllocatedPaise);
     private static string StatusText(InvoiceDetail d) => PayStates.Text(StateOf(d));
+    private static string StatusClass(InvoiceDetail d) => StateOf(d) == PayState.Paid ? "pill-ok" : "pill-bad";
 
-    // ---- Payment Mode: Cash or Credit, chosen for every invoice ----
+    // ---- Payment Mode: Cash or Credit, chosen for every invoice ("" = not chosen yet, Save stays off) ----
     private string _modeChoice = "";
     private void OnModeChanged() =>
         _form.PaymentMode = _modeChoice == "Cash" ? InvoicePaymentMode.Cash : InvoicePaymentMode.Credit;
-    private static string StatusClass(InvoiceDetail d) => StateOf(d) == PayState.Paid ? "pill-ok" : "pill-bad";
 
     // ---- Meter readings ----
     private decimal? GetStart(int n) => n switch { 1 => _form.Meter1Start, 2 => _form.Meter2Start, _ => _form.Meter3Start };
@@ -564,7 +565,8 @@
         Busy = true;
         try
         {
-            // A meter with no End reading is simply not used on this trip (the service leaves it out).
+            // A meter with no End reading, or with its End left equal to its Start, is not used on this
+            // trip: the service leaves it out.
             var result = await Svc.CreateAsync(_form);
             if (result.Ok)
             {
@@ -591,7 +593,7 @@
     private bool EditStartLocked(int n) => !(_meterEdit?.MeterReplaced ?? false) && ShownStart(n) is not null;
 
     private void NewForm(long? salesPersonId = null) =>
-        _form = new InvoiceForm { SalesPersonId = salesPersonId, PaymentMode = InvoicePaymentMode.Credit, InDate = _date, OutDate = _date };   // paid later, by Receipt
+        _form = new InvoiceForm { SalesPersonId = salesPersonId, InDate = _date, OutDate = _date };   // Payment Mode comes from _modeChoice
 
     // Clears the invoice but keeps "Created by": the same person usually makes several invoices in a row.
     private void ResetForm()

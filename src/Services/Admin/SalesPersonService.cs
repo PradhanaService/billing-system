@@ -44,6 +44,7 @@ public class SalesPersonService(IDbContextFactory<AppDbContext> dbFactory, ICurr
             .ToListAsync();
     }
 
+    // Adds a name to the Sales Persons list (or brings back a removed one).
     public async Task<Result> AddAsync(SalesPersonForm form)
     {
         var me = await currentUser.RequireAsync(Permission.SalesPersonsManage);
@@ -82,7 +83,7 @@ public class SalesPersonService(IDbContextFactory<AppDbContext> dbFactory, ICurr
         return Result.Success();
     }
 
-    // Takes the name off the dropdown (soft delete: it can be restored from Recovery for 30 days).
+    // Takes the name off the dropdown (soft delete: it can be restored from the Recycle Bin for 30 days).
     // A name used on invoices is never removed for good, so those invoices still show who made them.
     public async Task<Result> RemoveAsync(long id)
     {

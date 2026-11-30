@@ -23,8 +23,8 @@ public class TripReportTests : BillingFixture
         QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
     }
 
-    // Sangeetha: A1 cash 150 (in 09:10 AM), A2 credit 129.68. Kaveri: A3 credit 2 trips 240 (part paid 100),
-    // plus one cancelled A3 invoice that must not be counted.
+    // Sangeetha: A1 cash 150 (in 09:10 AM), A2 credit 129.68. Kaveri: A3 credit 2 trips 240 (Not paid; Kaveri also
+    // paid ₹100 that is kept as advance, no part payments), plus one cancelled A3 invoice that must not be counted.
     private async Task TradeAsync()
     {
         _kaveri = (await Svc.Suppliers.CreateAsync(new SupplierForm { Name = "Kaveri Tankers", ShortName = "Kaveri", Phone = "9123456780" })).Value;
@@ -50,11 +50,11 @@ public class TripReportTests : BillingFixture
         Assert.Equal(TripReportShape.AllSuppliers, r.Shape);
         Assert.Equal(["Kaveri Tankers", "Sangeetha Water Supply"], r.Suppliers.Select(s => s.Name));
         var kaveri = r.Suppliers[0];
-        Assert.Equal((2, 24000L, 10000L, 14000L), (kaveri.Trips, kaveri.BillPaise, kaveri.ReceivedPaise, kaveri.OutstandingPaise));
+        Assert.Equal((2, 24000L, 0L, 24000L), (kaveri.Trips, kaveri.BillPaise, kaveri.ReceivedPaise, kaveri.OutstandingPaise));
         var sangeetha = r.Suppliers[1];
         Assert.Equal(["A1", "A2"], sangeetha.Vehicles.Select(v => v.Code));
         Assert.Equal((15000L, 15000L), (sangeetha.Vehicles[0].BillPaise, sangeetha.Vehicles[0].ReceivedPaise));   // cash = received
-        Assert.Equal((4, 51968L, 25000L, 26968L), (r.Trips, r.BillPaise, r.ReceivedPaise, r.OutstandingPaise));
+        Assert.Equal((4, 51968L, 15000L, 36968L), (r.Trips, r.BillPaise, r.ReceivedPaise, r.OutstandingPaise));
         Assert.Contains("2 suppliers · 3 vehicles", r.Subtitle);
     }
 
@@ -84,7 +84,7 @@ public class TripReportTests : BillingFixture
         Assert.Equal("A3 · TN 45 B 2210", r.Title);
         Assert.StartsWith("Kaveri Tankers", r.Subtitle);
         var line = r.Lines.Single();   // the cancelled invoice is not counted
-        Assert.Equal(("4", 2, 24000L, PayState.PartPaid), (line.InvoiceNo, line.Trips, line.AmountPaise, line.State));
+        Assert.Equal(("4", 2, 24000L, PayState.NotPaid), (line.InvoiceNo, line.Trips, line.AmountPaise, line.State));
     }
 
     [Fact]
@@ -98,7 +98,10 @@ public class TripReportTests : BillingFixture
         Assert.Equal(ledgerSales, r.BillPaise);
         var supplierBalance = await LedgerQueries.PartyBalanceAsync(ctx, PartyType.Supplier, _kaveri)
                             + await LedgerQueries.PartyBalanceAsync(ctx, PartyType.Supplier, Supplier);
-        Assert.Equal(supplierBalance, r.OutstandingPaise);
+        // The report adds up unpaid invoices; the ledger balance also nets off the advance still held (₹100).
+        var advance = await Svc.Receipts.AdvanceAvailableAsync(PartyType.Supplier, _kaveri);
+        Assert.Equal(10000, advance);
+        Assert.Equal(supplierBalance, r.OutstandingPaise - advance);
     }
 
     [Fact]

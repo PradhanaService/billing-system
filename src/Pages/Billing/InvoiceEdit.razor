@@ -6,12 +6,13 @@
 @inject WaterBilling.Services.Admin.SalesPersonService SalesPersons
 @inject NavigationManager Nav
 
-@* Edit invoice (final design, Nov 2026). Opened from Invoice Display (after "Which salesperson is
-   editing?") or from the Sales Invoice toolbar (the question is asked here).
-   Only Capacity, Rate, In Time and Out Time can be changed; the amount updates from them.
-   Saving updates the SAME invoice (same number, client request Nov 2026). The ledger stays permanent:
-   the old accounts entry is reversed and the corrected one is posted (receipts stay with the invoice). The change, who made it and the old and
-   new values are written to the Activity Log. *@
+@* Edit invoice. Opened from Invoice Display (after "Which salesperson is editing?") or from the
+   Sales Invoice toolbar (the question is asked here).
+   Capacity, Rate, In Time, Out Time (both required) and the meter End readings can be changed; the amount
+   updates from the rate. Saving updates the SAME invoice and number (client request, 30/11/2026). The ledger
+   stays permanent: the old accounts entry is reversed and the corrected one is posted; receipts stay with
+   the invoice. Who made the change and the old and new values are written to the Activity Log.
+   Payment Mode (Cash/Credit) cannot be changed here: cancel the invoice and create a new one instead. *@
 
 <PageTitle>Edit invoice @_inv?.DisplayNo</PageTitle>
 

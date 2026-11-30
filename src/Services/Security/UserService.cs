@@ -6,7 +6,7 @@ using WaterBilling.Services.Common;
 
 namespace WaterBilling.Services.Security;
 
-// Users & Roles rules (Admin only): one active login per role (one Admin, one shared Sales login),
+// Login rules (Admin only, Password Management screen): one active login per role (one Admin, one shared Sales login),
 // temporary password changed at first sign-in, logins deactivated but never deleted, the last Admin
 // cannot be removed. Changing a role or deactivating signs that user out straight away.
 
@@ -35,9 +35,10 @@ public sealed class UserForm
     public string? TemporaryPassword { get; set; }
 }
 
-// Users & Roles screen (FR-ADM-01). Admin only.
+// The two logins (FR-ADM-01, Password Management screen). Admin only.
 public class UserService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser currentUser, TimeProvider clock)
 {
+    // All logins (Admin only).
     public async Task<IReadOnlyList<UserRow>> ListAsync()
     {
         await currentUser.RequireAsync(Permission.UsersManage);
@@ -47,6 +48,7 @@ public class UserService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser
             .ToListAsync();
     }
 
+    // Adds a login with a temporary password (changed at first sign-in).
     public async Task<Result<long>> CreateAsync(UserForm form)
     {
         var me = await currentUser.RequireAsync(Permission.UsersManage);
@@ -83,6 +85,7 @@ public class UserService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser
         return Result<long>.Success(user.Id);
     }
 
+    // Changes a login's name, phone or role (a role change signs the user out).
     public async Task<Result> UpdateAsync(long id, UserForm form, int version)
     {
         var me = await currentUser.RequireAsync(Permission.UsersManage);
@@ -112,6 +115,7 @@ public class UserService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser
         return await SaveAsync(db);
     }
 
+    // Activates or deactivates a login (logins are never deleted).
     public async Task<Result> SetStatusAsync(long id, RecordStatus status, int version)
     {
         var me = await currentUser.RequireAsync(Permission.UsersManage);
@@ -139,6 +143,7 @@ public class UserService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser
         return await SaveAsync(db);
     }
 
+    // Gives a login a temporary password that must be changed at the next sign-in.
     public async Task<Result> ResetPasswordAsync(long id, string temporaryPassword, int version)
     {
         var me = await currentUser.RequireAsync(Permission.UsersManage);
@@ -163,6 +168,7 @@ public class UserService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser
 
     public const string SalesUserName = "sales";
 
+    // The two cards on Password Management: the Admin login and the Sales login.
     public async Task<IReadOnlyList<LoginCard>> LoginsAsync()
     {
         await currentUser.RequireAsync(Permission.UsersManage);
@@ -175,6 +181,7 @@ public class UserService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser
         })];
     }
 
+    // Password Management: sets a new password for the Admin or Sales login (creates the Sales login if missing).
     public async Task<Result> SetPasswordAsync(UserRole role, string? newPassword, string? confirm)
     {
         var me = await currentUser.RequireAsync(Permission.UsersManage);

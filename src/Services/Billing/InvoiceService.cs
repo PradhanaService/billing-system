@@ -9,6 +9,12 @@ using WaterBilling.Services.Security;
 
 namespace WaterBilling.Services.Billing;
 
+// Invoice rules in one place:
+//   - Sales Invoice: one trip = Trips (1) x Rate, Cash (paid at once) or Credit (paid later by a receipt).
+//   - Every save posts to the ledger in the SAME database transaction (invoice + ledger lines, or nothing).
+//   - Editing reverses the old posting and posts the corrected one: ledger rows are never changed.
+//   - Meter readings follow the chain rules in MeterReadingService.cs.
+
 // Sales Invoice form (FR-INV-02 to 08).
 public sealed class InvoiceForm
 {
@@ -19,9 +25,11 @@ public sealed class InvoiceForm
     // Left empty on the Admin login: the Admin's invoices are always recorded as made by Admin.
     public long? SalesPersonId { get; set; }
 
+    // Bill To: always the vehicle's supplier on the screen (customer billing is kept for older data).
     public PartyType BillToType { get; set; } = PartyType.Supplier;
     public long? CustomerId { get; set; }
 
+    // Cash = paid at the counter (invoice Paid at once); Credit = paid later by a receipt.
     public InvoicePaymentMode PaymentMode { get; set; } = InvoicePaymentMode.Credit;
 
     [Range(1, 99, ErrorMessage = "Trip must be between 1 and 99.")]
@@ -32,13 +40,14 @@ public sealed class InvoiceForm
     [StringLength(200)] public string? RateReason { get; set; }
     [StringLength(300)] public string? Narration { get; set; }
 
-    // Trip Timing (final design): the date is picked, the time is typed ("11:05 AM").
+    // Trip Timing: the date is picked, the time is typed ("11:05 AM"). Both In and Out are required.
     public DateOnly? InDate { get; set; }
     public string? InTime { get; set; }
     public DateOnly? OutDate { get; set; }
     public string? OutTime { get; set; }
 
-    // Meter Readings in kL with one decimal: start and end for each of the three meters (all optional).
+    // Meter Readings in kL with one decimal, for each of the three meters. The Start is the previous trip's
+    // End (typed only on a meter's first trip); an empty End, or an End equal to the Start, = meter not used.
     public decimal? Meter1Start { get; set; }
     public decimal? Meter1End { get; set; }
     public decimal? Meter2Start { get; set; }
@@ -51,7 +60,7 @@ public sealed class InvoiceForm
     [StringLength(200)] public string? MeterReplacedReason { get; set; }
 }
 
-// The invoice edit screen (final design): only Capacity, Rate, In Time and Out Time can change.
+// The invoice edit screen: Capacity, Rate, In Time, Out Time and the meter End readings can change.
 // Who is editing: a name from Sales Persons (Sales login; the Admin login is recorded as Admin).
 public sealed class InvoiceRevision
 {
@@ -72,13 +81,13 @@ public sealed class InvoiceRevision
 // whose meter readings followed.
 public sealed record EditOutcome(long InvoiceId, IReadOnlyList<MeterChange> MeterChanges);
 
-// Everything the view screen and the PDF need.
 // The Start reading a new invoice gets for one meter, and the invoice it comes from.
 public sealed record MeterStart(int Meter, long? EndTenths, string? FromInvoiceNo)
 {
     public decimal? Kl => EndTenths is { } t ? t / 10m : null;
 }
 
+// Everything the view screen and the PDF need about one invoice.
 public sealed record InvoiceDetail(
     long Id, string DisplayNo, long InvoiceNo, DateOnly InvoiceDate, InvoiceStatus Status,
     string VehicleCode, string VehicleNo, string VehicleName, string SupplierName,
@@ -93,8 +102,9 @@ public sealed record InvoiceDetail(
     public DateTime? InTimeUtc { get; init; }
     public DateTime? OutTimeUtc { get; init; }
     public MeterReadings Meters { get; init; } = new(null, null, null, null, null, null);
-    public string? ReplacesNo { get; init; }      // this invoice corrects that one (edit)
-    public string? ReplacedByNo { get; init; }    // this invoice was corrected by that one (edit)
+    // Older data only: before 30/11/2026 an edit made a corrected copy with a new number.
+    public string? ReplacesNo { get; init; }      // this invoice is the corrected copy of that one
+    public string? ReplacedByNo { get; init; }    // this invoice was replaced by that corrected copy
 }
 
 public sealed record InvoiceRow(long Id, string DisplayNo, DateOnly InvoiceDate, string VehicleCode, string VehicleNo,
@@ -112,11 +122,13 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return series.Prefix + series.NextNo;
     }
 
+    // Today's business date (6 PM to 6 PM day).
     public DateOnly BusinessDate() => calendar.Today();
 
     // What "Created by" shows for an invoice made on the Admin login.
     public const string AdminName = "Admin";
 
+    // Saves a new invoice and posts it (P1, or P2 for Cash) in one transaction. Returns its id.
     public async Task<Result<long>> CreateAsync(InvoiceForm form)
     {
         var me = await currentUser.RequireAsync(Permission.InvoiceCreate);
@@ -279,10 +291,6 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return Result.Success();
     }
 
-    // Edit an invoice without changing the ledger in place (CLAUDE.md principle 1, FR-INV-11):
-    // the old invoice is cancelled with a reversal and a corrected copy is posted with a new number.
-    // Receipts set against the old invoice move to the copy. Everything happens in one transaction.
-    // Returns the id of the corrected invoice.
     // Same as EditAsync, for callers that only need the invoice id.
     public async Task<Result<long>> ReviseAsync(long id, InvoiceRevision r)
     {
@@ -290,8 +298,9 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return outcome.Ok ? Result<long>.Success(outcome.Value!.InvoiceId) : Result<long>.Fail(outcome.Error!);
     }
 
-    // Invoice Display > Edit: capacity, rate, In/Out time and meter End readings, saved on the SAME invoice
-    // (client request, Nov 2026). Money changes reverse the old posting and post the corrected one.
+    // Invoice Display > Edit (FR-INV-11): capacity, rate, In/Out time and meter End readings, saved on the
+    // SAME invoice and number (client request, 30/11/2026). The ledger is never changed in place: money
+    // changes reverse the old posting and post the corrected one. Everything is one transaction.
     public async Task<Result<EditOutcome>> EditAsync(long id, InvoiceRevision r)
     {
         var me = await currentUser.RequireAsync(Permission.InvoiceCancel);
@@ -394,6 +403,7 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
 
     private static string? Show(DateTime? utc) => utc is { } t ? IndianTime.FormatDateTime(t) : null;
 
+    // One invoice with everything the screens and the PDF show.
     public async Task<InvoiceDetail?> GetAsync(long id)
     {
         await currentUser.RequireAsync(Permission.InvoiceView);
@@ -452,9 +462,8 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
     }
 
     // Meter readings carry on from invoice to invoice: a new invoice's Start reading for each meter is
-    // the End reading of that meter on the last trip that used it (trip order as in MeterChain: a
-    // corrected copy keeps the place of the invoice it replaced; cancelled invoices do not count).
-    // Null when the meter was never used.
+    // the End reading of that meter on the last trip that used it (trip order as in MeterChain;
+    // cancelled invoices do not count). Null when the meter was never used.
     public async Task<IReadOnlyList<MeterStart>> MeterStartsAsync()
     {
         await currentUser.RequireAsync(Permission.InvoiceCreate);
@@ -463,9 +472,11 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return [.. Enumerable.Range(1, 3).Select(m => new MeterStart(m, last[m].End, last[m].InvoiceNo))];
     }
 
-    // The readings a new invoice gets (meter rules in MeterReadingService.cs): a meter with no End
-    // reading, or with its End equal to its Start (the screen pre-fills the End with the last End), was not used; a used meter starts at its last End reading (typed only on its first trip,
-    // or by the Admin for a replaced meter, with a reason).
+    // The readings a new invoice gets (meter rules in MeterReadingService.cs):
+    //   - a meter with no End, or with its End equal to its Start, was not used on this trip
+    //     (the screen pre-fills each End with the last End, so untouched meters are left out);
+    //   - a used meter starts at its last End reading; the Start is typed only on the meter's first trip,
+    //     or by the Admin for a replaced meter, with a reason.
     private static async Task<Result<MeterReadings>> ChainedMetersAsync(AppDbContext db, InvoiceForm form, UserInfo me)
     {
         if (form.MeterReplaced)
@@ -521,6 +532,7 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return await query.Select(i => (long?)i.Id).FirstOrDefaultAsync();
     }
 
+    // Invoices in a date range, newest first (Dashboard, older lists).
     public async Task<IReadOnlyList<InvoiceRow>> ListAsync(DateOnly fromDate, DateOnly toDate, long? supplierId = null, long? vehicleId = null, int? take = null)
     {
         await currentUser.RequireAsync(Permission.InvoiceView);
@@ -551,7 +563,8 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
 
     // Posts one sale: P1 (Dr party tagged with the vehicle, Cr Water Sales), plus P2 for a cash sale
     // (the cash comes in at once, through the party, so the trip shows on the party statement and nets to zero).
-    // Used by a new invoice and by the corrected copy an edit makes. Throws BusinessRuleException.
+    // Used by a new invoice (Sales voucher, takes the next invoice number) and by an edit (Journal voucher
+    // dated like the invoice, so no invoice number is used up). Throws BusinessRuleException.
     private async Task<Voucher> PostSaleAsync(AppDbContext db, Vehicle vehicle, PartyType billToType, long? customerId,
         InvoicePaymentMode mode, int trips, long amount, string? narration, UserInfo me,
         VoucherType type = VoucherType.Sales, DateOnly? valueDate = null)

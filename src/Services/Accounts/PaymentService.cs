@@ -56,6 +56,7 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
             .OrderBy(l => l.IsPartyRefund).ThenBy(l => l.Name).ToList();
     }
 
+    // Cash in the drawer now (Cash in Hand ledger balance).
     public async Task<long> CashInHandAsync()
     {
         await currentUser.RequireAsync(Permission.PaymentCreate);
@@ -73,6 +74,7 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
             : await LedgerQueries.AccountBalanceAsync(db, accountId);
     }
 
+    // The number the next payment will get, shown before saving.
     public async Task<string> PeekNextNumberAsync()
     {
         await currentUser.RequireAsync(Permission.PaymentCreate);
@@ -81,6 +83,7 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return s.Prefix + s.NextNo;
     }
 
+    // Saves a payment (expense P4 or refund to a party P5) and posts it, in one transaction.
     public async Task<Result<long>> CreateAsync(PaymentForm form)
     {
         var me = await currentUser.RequireAsync(Permission.PaymentCreate);
@@ -174,6 +177,7 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return Result<long>.Success(voucher.Id);
     }
 
+    // Cancels a payment with a reason: a reversal is posted (never deleted).
     public async Task<Result> CancelAsync(long voucherId, string reason, int version)
     {
         var me = await currentUser.RequireAsync(Permission.PaymentCancel);

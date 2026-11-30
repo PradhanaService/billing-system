@@ -32,7 +32,7 @@ public sealed class ReceiptForm
     public List<long> InvoiceIds { get; set; } = [];
 }
 
-// One invoice a receipt pays (or would pay).
+// One invoice a receipt pays.
 public sealed record AllocationLine(long InvoiceId, string InvoiceNo, DateOnly InvoiceDate, long VehicleId, string VehicleNo,
     long OutstandingBeforePaise, long AllocatedPaise);
 
@@ -58,6 +58,7 @@ public class ReceiptService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return await LedgerQueries.PartyBalanceAsync(db, type, partyId);
     }
 
+    // The number the next receipt will get, shown before saving.
     public async Task<string> PeekNextNumberAsync()
     {
         await currentUser.RequireAsync(Permission.ReceiptCreate);
@@ -66,14 +67,7 @@ public class ReceiptService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return s.Prefix + s.NextNo;
     }
 
-    // Shows which invoices the amount would pay, before saving.
-    public async Task<IReadOnlyList<AllocationLine>> PreviewAllocationAsync(PartyType type, long partyId, long amountPaise)
-    {
-        await currentUser.RequireAsync(Permission.ReceiptCreate);
-        await using var db = await dbFactory.CreateDbContextAsync();
-        return Allocate(await OpenInvoicesAsync(db, type, partyId), amountPaise);
-    }
-
+    // Saves a receipt (P3): pays the ticked invoices in full, keeps any extra as an advance, in one transaction.
     public async Task<Result<long>> CreateAsync(ReceiptForm form)
     {
         var me = await currentUser.RequireAsync(Permission.ReceiptCreate);
@@ -90,9 +84,10 @@ public class ReceiptService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         var partyName = await PartyNameAsync(db, form.PartyType, form.PartyId);
         if (partyName is null) return Result<long>.Fail("Party not found.");
 
-        // The receipt pays the invoices the user ticked, oldest first; money left over stays on the party's
+        // The receipt pays the invoices the user ticked, in full; money left over stays on the party's
         // account as an advance (Advances.cs), used by their next invoices.
-        // Nothing ticked: FR-TXN-09, oldest open invoice first, anything left over stays unallocated.
+        // Nothing ticked (FR-TXN-09): whole open invoices, oldest first; the rest is an advance.
+        // Either way an invoice is never part paid (client decision, Nov 2026).
         var open = await OpenInvoicesAsync(db, form.PartyType, form.PartyId);
         if (form.InvoiceIds.Count > 0)
         {
@@ -262,19 +257,6 @@ public class ReceiptService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return await query.ToListAsync();
     }
 
-    public async Task<IReadOnlyList<AllocationLine>> AllocationsOfAsync(long voucherId)
-    {
-        await currentUser.RequireAsync(Permission.ReceiptCreate);
-        await using var db = await dbFactory.CreateDbContextAsync();
-        return await (from a in db.ReceiptAllocations
-                      join i in db.Invoices on a.InvoiceId equals i.Id
-                      join v in db.Vehicles on a.VehicleId equals v.Id
-                      where a.VoucherId == voucherId
-                      orderby i.InvoiceNo
-                      select new AllocationLine(i.Id, i.DisplayNo, i.InvoiceDate, v.Id, v.VehicleNo, i.AmountPaise, a.AmountPaise))
-            .ToListAsync();
-    }
-
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
     private static async Task<List<(Invoice Invoice, string VehicleNo)>> OpenInvoicesAsync(AppDbContext db, PartyType type, long partyId)
@@ -288,19 +270,19 @@ public class ReceiptService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return (await query.ToListAsync()).Select(x => (x.i, x.VehicleNo)).ToList();
     }
 
-    // Oldest first: fill each invoice's outstanding amount until the money runs out.
+    // Oldest first, whole invoices only (no part payments): pays each invoice's full outstanding amount
+    // while the money lasts and stops at the first invoice it cannot pay in full. The rest is an advance.
     private static List<AllocationLine> Allocate(List<(Invoice Invoice, string VehicleNo)> open, long amountPaise)
     {
         var result = new List<AllocationLine>();
         var left = amountPaise;
         foreach (var (inv, vehicleNo) in open)
         {
-            if (left <= 0) break;
             var outstanding = inv.AmountPaise - inv.AllocatedPaise;
             if (outstanding <= 0) continue;
-            var take = Math.Min(left, outstanding);
-            result.Add(new AllocationLine(inv.Id, inv.DisplayNo, inv.InvoiceDate, inv.VehicleId, vehicleNo, outstanding, take));
-            left -= take;
+            if (outstanding > left) break;
+            result.Add(new AllocationLine(inv.Id, inv.DisplayNo, inv.InvoiceDate, inv.VehicleId, vehicleNo, outstanding, outstanding));
+            left -= outstanding;
         }
         return result;
     }

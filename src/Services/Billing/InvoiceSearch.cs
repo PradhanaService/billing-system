@@ -28,6 +28,7 @@ public sealed record InvoiceReceiptInfo(long VoucherId, string ReceiptNo, DateOn
 
 public class InvoiceSearchService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser currentUser)
 {
+    // Invoice Display list: filters by dates, text, supplier, status and In Time range.
     public async Task<IReadOnlyList<InvoiceListRow>> SearchAsync(InvoiceFilter f)
     {
         await currentUser.RequireAsync(Permission.InvoiceView);

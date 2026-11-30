@@ -61,7 +61,7 @@ public class OutstandingServiceTests : BillingFixture
         var invoices = await Svc.Outstanding.OpenInvoicesAsync(PartyType.Supplier, Supplier);
 
         Assert.Equal(["1", "2"], invoices.Select(i => i.InvoiceNo));
-        Assert.Equal((15000L, 10000L, 5000L), (invoices[0].AmountPaise, invoices[0].PaidPaise, invoices[0].DuePaise));
+        Assert.Equal((15000L, 0L, 15000L), (invoices[0].AmountPaise, invoices[0].PaidPaise, invoices[0].DuePaise));   // ₹100 is an advance, not a part payment
         Assert.Equal((15000L, 0L, 15000L), (invoices[1].AmountPaise, invoices[1].PaidPaise, invoices[1].DuePaise));
         Assert.Equal("TN 38 M 3", invoices[0].VehicleNo);
     }

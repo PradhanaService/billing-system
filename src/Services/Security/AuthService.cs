@@ -20,6 +20,7 @@ public class AuthService(IDbContextFactory<AppDbContext> dbFactory, TimeProvider
     public static bool VerifyPassword(User user, string? password) =>
         Hasher.VerifyHashedPassword(user, user.PasswordHash, password ?? "") != PasswordVerificationResult.Failed;
 
+    // Checks a sign-in. Every attempt is logged; the message never says which part was wrong.
     public async Task<Result<ClaimsPrincipal>> LoginAsync(string userName, string password)
     {
         await using var db = await dbFactory.CreateDbContextAsync();
@@ -54,6 +55,7 @@ public class AuthService(IDbContextFactory<AppDbContext> dbFactory, TimeProvider
         return Result<ClaimsPrincipal>.Success(UserInfo.ToPrincipal(user));
     }
 
+    // Records a sign-out in the Activity Log.
     public async Task LogLogoutAsync(UserInfo user)
     {
         await using var db = await dbFactory.CreateDbContextAsync();

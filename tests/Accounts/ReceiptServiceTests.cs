@@ -55,17 +55,16 @@ public class ReceiptServiceTests : BillingFixture
         Assert.False((await Rcp.CreateAsync(Form(amount))).Ok);
 
     [Fact]
-    public async Task FR_TXN_09_Allocates_Oldest_First_And_Keeps_Remainder_Unallocated()
+    public async Task FR_TXN_09_Pays_Whole_Invoices_Oldest_First_And_Keeps_The_Rest_As_Advance()
     {
         var inv1 = await CreditInvoiceAsync(TripVehicle);                 // 150.00
         var inv2 = await CreditInvoiceAsync(VolumeVehicle);               // 129.68
         var inv3 = await CreditInvoiceAsync(TripVehicle);                 // 150.00
 
-        var preview = await Rcp.PreviewAllocationAsync(PartyType.Supplier, Supplier, 20000);
-        Assert.Equal([15000L, 5000L], preview.Select(p => p.AllocatedPaise));
-
-        await Rcp.CreateAsync(Form(200));                                 // pays inv1 fully, inv2 by 50.00
-        await Rcp.CreateAsync(Form(300));                                 // 79.68 to inv2, 150 to inv3, 70.32 on account
+        await Rcp.CreateAsync(Form(200));                                 // pays inv1; 50.00 cannot pay inv2 in full: advance
+        using (var mid = Db.NewContext())
+            Assert.Equal((0L, InvoiceStatus.Posted), (mid.Invoices.Single(i => i.Id == inv2).AllocatedPaise, mid.Invoices.Single(i => i.Id == inv2).Status));
+        await Rcp.CreateAsync(Form(300));                                 // pays inv2 (129.68) and inv3 (150); 20.32 more advance
 
         using var ctx = Db.NewContext();
         var statuses = ctx.Invoices.OrderBy(i => i.InvoiceNo).Select(i => new { i.Status, i.AllocatedPaise }).ToList();
@@ -78,14 +77,16 @@ public class ReceiptServiceTests : BillingFixture
     }
 
     [Fact]
-    public async Task FR_TXN_10_Part_Payment_Moves_Vehicle_Balance()
+    public async Task FR_TXN_10_Less_Than_The_Oldest_Invoice_Is_Kept_As_Advance_Not_Part_Paid()
     {
         await CreditInvoiceAsync(TripVehicle);
         await Rcp.CreateAsync(Form(100));
 
         using var ctx = Db.NewContext();
-        Assert.Equal(5000, await LedgerQueries.LastVehicleRunningBalanceAsync(ctx, SystemAccounts.SupplierReceivables, Supplier, null, TripVehicle));
-        Assert.Equal(InvoiceStatus.PartPaid, ctx.Invoices.Single().Status);
+        Assert.Equal(InvoiceStatus.Posted, ctx.Invoices.Single().Status);    // still Not paid
+        Assert.Equal(15000, await LedgerQueries.LastVehicleRunningBalanceAsync(ctx, SystemAccounts.SupplierReceivables, Supplier, null, TripVehicle));
+        Assert.Equal(5000, await LedgerQueries.PartyBalanceAsync(ctx, PartyType.Supplier, Supplier));   // owes 150 - 100 advance
+        Assert.Equal(10000, await Rcp.AdvanceAvailableAsync(PartyType.Supplier, Supplier));
     }
 
     [Fact]
@@ -93,7 +94,7 @@ public class ReceiptServiceTests : BillingFixture
     {
         await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash });
 
-        Assert.Empty(await Rcp.PreviewAllocationAsync(PartyType.Supplier, Supplier, 10000));
+        Assert.Empty(await Rcp.PendingInvoicesAsync(PartyType.Supplier, Supplier));
     }
 
     [Fact]
@@ -102,9 +103,11 @@ public class ReceiptServiceTests : BillingFixture
         await CreditInvoiceAsync(TripVehicle);   // supplier's invoice
         await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, BillToType = PartyType.Customer, CustomerId = Customer });
 
-        var preview = await Rcp.PreviewAllocationAsync(PartyType.Customer, Customer, 100000);
+        Assert.True((await Rcp.CreateAsync(new ReceiptForm { PartyType = PartyType.Customer, PartyId = Customer, Amount = 1000 })).Ok);
 
-        Assert.Equal("2", Assert.Single(preview).InvoiceNo);
+        using var ctx = Db.NewContext();
+        Assert.Equal(InvoiceStatus.Paid, ctx.Invoices.Single(i => i.DisplayNo == "2").Status);     // the customer's invoice
+        Assert.Equal(InvoiceStatus.Posted, ctx.Invoices.Single(i => i.DisplayNo == "1").Status);   // the supplier's is untouched
     }
 
     [Fact]

@@ -60,6 +60,7 @@ public partial class VehicleService(IDbContextFactory<AppDbContext> dbFactory, I
     public static string TidyVehicleNo(string? text) => PartyRules.Tidy(text).ToUpperInvariant();
     public static string NormalizeVehicleNo(string text) => TidyVehicleNo(text).Replace(" ", "");
 
+    // Vehicle Master list: search by number, code, nickname or supplier; status and supplier filters.
     public async Task<IReadOnlyList<VehicleRow>> SearchAsync(string? text, StatusFilter filter, long? supplierId = null)
     {
         await currentUser.RequireAsync(Permission.MastersView);
@@ -96,6 +97,7 @@ public partial class VehicleService(IDbContextFactory<AppDbContext> dbFactory, I
     public static IQueryable<Vehicle> Billable(AppDbContext db) =>
         db.Vehicles.Where(v => !v.IsDeleted && v.Status == VehicleStatus.Active && v.Supplier!.Status == RecordStatus.Active);
 
+    // One vehicle, ready for the edit form.
     public async Task<VehicleForm?> GetAsync(long id)
     {
         await currentUser.RequireAsync(Permission.MastersView);
@@ -111,6 +113,7 @@ public partial class VehicleService(IDbContextFactory<AppDbContext> dbFactory, I
         };
     }
 
+    // Adds a vehicle (code never reused, vehicle number unique).
     public async Task<Result<long>> CreateAsync(VehicleForm form)
     {
         var me = await currentUser.RequireAsync(Permission.MastersEdit);
@@ -141,6 +144,7 @@ public partial class VehicleService(IDbContextFactory<AppDbContext> dbFactory, I
         return Result<long>.Success(vehicle.Id);
     }
 
+    // Saves changes to a vehicle; a rate change is logged separately.
     public async Task<Result> UpdateAsync(long id, VehicleForm form)
     {
         var me = await currentUser.RequireAsync(Permission.MastersEdit);
@@ -171,7 +175,7 @@ public partial class VehicleService(IDbContextFactory<AppDbContext> dbFactory, I
     }
 
     // FR-VM-08: only a vehicle with no history. It is hidden, not removed, so its code stays taken.
-    // Soft delete: the record is hidden, not removed. It can be restored from Recovery for 30 days.
+    // Soft delete: the record is hidden, not removed. It can be restored from the Recycle Bin for 30 days.
     // deletedBy: the sales person chosen in "Deleted by" (Sales login); ignored on the Admin login.
     public async Task<Result> DeleteAsync(long id, long? deletedBy = null)
     {

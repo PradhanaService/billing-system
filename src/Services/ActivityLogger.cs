@@ -11,6 +11,7 @@ public static class ActivityLogger
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
 
+    // Adds one Activity Log row (saved together with the change it describes).
     public static void Add(
         AppDbContext db, DateTime nowUtc, UserInfo? user, ActivityCategory category, string action,
         string? entityType = null, long? entityId = null,

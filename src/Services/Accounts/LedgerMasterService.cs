@@ -30,6 +30,7 @@ public sealed class LedgerForm
 // ledgers with entries cannot be deleted.
 public class LedgerMasterService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser currentUser, TimeProvider clock)
 {
+    // Ledger Master list: every ledger with its type and whether it can be changed or deleted.
     public async Task<IReadOnlyList<LedgerRow>> ListAsync()
     {
         await currentUser.RequireAsync(Permission.LedgerManage);
@@ -43,6 +44,7 @@ public class LedgerMasterService(IDbContextFactory<AppDbContext> dbFactory, ICur
             totals.GetValueOrDefault(a.Id), totals.ContainsKey(a.Id), a.Version)).ToList();
     }
 
+    // Adds an expense ledger (name must be unique).
     public async Task<Result<long>> CreateAsync(LedgerForm form)
     {
         var me = await currentUser.RequireAsync(Permission.LedgerManage);
@@ -63,6 +65,7 @@ public class LedgerMasterService(IDbContextFactory<AppDbContext> dbFactory, ICur
         return Result<long>.Success(account.Id);
     }
 
+    // Renames a user-made ledger; system ledgers cannot be changed.
     public async Task<Result> UpdateAsync(long id, LedgerForm form)
     {
         var me = await currentUser.RequireAsync(Permission.LedgerManage);
@@ -87,7 +90,7 @@ public class LedgerMasterService(IDbContextFactory<AppDbContext> dbFactory, ICur
     }
 
     // Only a user-made ledger with no entries.
-    // Soft delete: the record is hidden, not removed. It can be restored from Recovery for 30 days.
+    // Soft delete: the record is hidden, not removed. It can be restored from the Recycle Bin for 30 days.
     // deletedBy: the sales person chosen in "Deleted by" (Sales login); ignored on the Admin login.
     public async Task<Result> DeleteAsync(long id, long? deletedBy = null)
     {
@@ -117,6 +120,7 @@ public class LedgerMasterService(IDbContextFactory<AppDbContext> dbFactory, ICur
         return series.Select(s => new SeriesRow(s.Code, s.Prefix, s.NextNo, !used.Contains(TypeOf(s.Code)))).ToList();
     }
 
+    // Admin: sets the first number of a series (e.g. invoices), only before the first one is used.
     public async Task<Result> SetSeriesStartAsync(string code, long start)
     {
         var me = await currentUser.RequireAsync(Permission.UsersManage);   // Admin only

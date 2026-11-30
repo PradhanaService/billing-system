@@ -58,6 +58,7 @@ public class BackupService(StoragePaths paths, ICurrentUser currentUser, TimePro
         }
     }
 
+    // "Backup now": a checked copy of the database in the backup folder.
     public async Task<Result<BackupFile>> RunAsync()
     {
         var me = await currentUser.RequireAsync(Permission.BackupRun);
@@ -73,6 +74,7 @@ public class BackupService(StoragePaths paths, ICurrentUser currentUser, TimePro
         return List().Any(f => f.Name.Contains($"-{today}-")) ? null : CreateBackup(BackupHow.Automatic);
     }
 
+    // The backups in the backup folder, newest first.
     public async Task<IReadOnlyList<BackupFile>> ListAsync()
     {
         await currentUser.RequireAsync(Permission.BackupRun);
@@ -131,6 +133,7 @@ public class BackupService(StoragePaths paths, ICurrentUser currentUser, TimePro
         }
     }
 
+    // "Delete all data" (Admin only): safety backup first, then every record except the logins.
     public async Task<Result<BackupFile>> DeleteAllDataAsync(string? adminPassword, string? confirm)
     {
         var me = await currentUser.RequireAsync(Permission.BackupRun);
@@ -161,14 +164,16 @@ public class BackupService(StoragePaths paths, ICurrentUser currentUser, TimePro
                 else tables.Add(r.GetString(1));
             }
         }
+        // Table and trigger names come from the database's own schema (sqlite_master), never from what a
+        // user typed; SQL cannot take a name as a parameter, so they are quoted with Quote() instead.
         await db.Database.ExecuteSqlRawAsync("PRAGMA defer_foreign_keys = ON;");
-        foreach (var t in triggers) await db.Database.ExecuteSqlRawAsync($"DROP TRIGGER \"{t.Name}\";");
+        foreach (var t in triggers) await db.Database.ExecuteSqlRawAsync("DROP TRIGGER " + Quote(t.Name) + ";");
         foreach (var table in tables.Where(t => !KeptTables.Contains(t) && t is not ("Accounts" or "NumberSeries")))
         {
-            await db.Database.ExecuteSqlRawAsync($"DELETE FROM \"{table}\";");
+            await db.Database.ExecuteSqlRawAsync("DELETE FROM " + Quote(table) + ";");
             await db.Database.ExecuteSqlRawAsync("DELETE FROM sqlite_sequence WHERE name = {0};", table);   // numbering starts again from 1
         }
-        await db.Database.ExecuteSqlRawAsync($"DELETE FROM Accounts WHERE Id > {LastSeededAccountId};");
+        await db.Database.ExecuteSqlRawAsync("DELETE FROM Accounts WHERE Id > {0};", LastSeededAccountId);
         await db.Database.ExecuteSqlRawAsync("UPDATE NumberSeries SET NextNo = 1;");
         foreach (var t in triggers) await db.Database.ExecuteSqlRawAsync(t.Sql);   // the ledger guard is back
         ActivityLogger.Add(db, clock.GetUtcNow().UtcDateTime, me, ActivityCategory.Admin, "ALL_DATA_DELETED",
@@ -229,6 +234,9 @@ public class BackupService(StoragePaths paths, ICurrentUser currentUser, TimePro
             return "This file is not a Water Billing backup.";
         }
     }
+
+    // A table or trigger name written safely into SQL: "name" with any " doubled.
+    private static string Quote(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";
 
     private async Task LogAsync(UserInfo me, string action, object after, object? before = null)
     {

@@ -78,10 +78,11 @@ public class ReportServiceTests : BillingFixture
 
         var table = await Build(ReportKind.VehicleOperational);
 
-        Assert.Contains(table.Rows, r => r[0] == "Subtotal - Kaveri Tankers" && r[4] == "240.00" && r[5] == "100.00" && r[6] == "140.00");
+        // The ₹100 receipts cannot pay a whole invoice, so they are advances (no part payments): only cash counts as received.
+        Assert.Contains(table.Rows, r => r[0] == "Subtotal - Kaveri Tankers" && r[4] == "240.00" && r[5] == "0.00" && r[6] == "240.00");
         Assert.Contains(table.Rows, r => r[0] == "Subtotal - Sangeetha Water Supply" && r[4] == "429.68");
         Assert.Contains(table.Rows, r => r[1] == "TN 67 C" && r[2] == "1" && r[3] == "129.68/trip");
-        Assert.Equal(["Grand total", "", "5", "", "669.68", "350.00", "319.68"], table.FooterRows[0]);
+        Assert.Equal(["Grand total", "", "5", "", "669.68", "150.00", "519.68"], table.FooterRows[0]);
     }
 
     [Fact]
