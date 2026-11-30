@@ -84,6 +84,7 @@ const results = [];
     await p.fill('#vcode', code); await p.press('#vcode', 'Tab'); await settle();
     await see('Found in Vehicle Master');
     await p.locator('#createdby').selectOption({ label: 'Ravi' });
+    await p.locator('#mode').selectOption('Credit');
     await p.fill('#intime', '11:30 AM'); await p.press('#intime', 'Tab');
     await p.fill('#outtime', '11:55 AM'); await p.press('#outtime', 'Tab');
     await btn('Save').click(); await settle();

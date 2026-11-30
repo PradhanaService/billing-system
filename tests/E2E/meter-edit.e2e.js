@@ -28,6 +28,7 @@ const results = [];
     await p.goto(BASE + '/invoices/new'); await settle();
     await p.fill('#vcode', code); await p.press('#vcode', 'Tab'); await settle();
     await p.locator('#createdby').selectOption({ label: 'Ravi' });
+    await p.locator('#mode').selectOption('Credit');
     await p.fill('#intime', '09:00 AM'); await p.press('#intime', 'Tab');
     await p.fill('#outtime', '09:30 AM'); await p.press('#outtime', 'Tab');
     if (start !== null) { await meter(1, 'start').fill(start); await meter(1, 'start').press('Tab'); }

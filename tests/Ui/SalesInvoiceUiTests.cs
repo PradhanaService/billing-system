@@ -153,13 +153,58 @@ public class SalesInvoiceUiTests : UiTest
     }
 
     [Fact]
-    public async Task SI_16_No_Payment_Choice_On_A_New_Invoice()
+    public async Task SI_16_Payment_Mode_Cash_Or_Credit_Must_Be_Chosen()
     {
         await SupplierWithVehicleAsync();
         var page = RenderComponent<SalesInvoice>();
-        Assert.Empty(page.FindAll("#mode"));
-        Assert.DoesNotContain("Payment Mode", page.Markup);
-        Assert.Empty(page.FindAll("#paystatus"));
+        page.Find("#vcode").Change("A2");
+        Assert.Equal(["Choose Cash or Credit", "Cash (paid now)", "Credit (pay later by receipt)"], page.FindAll("#mode option").Select(o => o.TextContent));
+        Assert.True(page.FindAll("button").First(b => b.TextContent.Trim() == "Save").HasAttribute("disabled"));   // no default
+
+        page.Find("#mode").Change("Cash");
+        Assert.False(page.FindAll("button").First(b => b.TextContent.Trim() == "Save").HasAttribute("disabled"));
+        Assert.Contains("Paid now: no receipt needed.", page.Markup);
+    }
+
+    [Fact]
+    public async Task SI_26_Cash_Invoice_Is_Paid_At_Once_And_Never_Waits_For_A_Receipt()
+    {
+        var (supplier, _) = await SupplierWithVehicleAsync();
+        var page = RenderComponent<SalesInvoice>();
+        page.Find("#vcode").Change("A2");
+        page.Find("#mode").Change("Cash");
+        FillTimes(page); page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+
+        page.WaitForAssertion(() => Assert.Contains("Invoice 1 saved for ₹129.68: Cash, paid.", page.Markup));
+        using (var db = Db.NewContext())
+        {
+            var inv = db.Invoices.Single();
+            Assert.Equal((InvoicePaymentMode.Cash, InvoiceStatus.Paid, 12968L), (inv.PaymentMode, inv.Status, inv.AllocatedPaise));
+            Assert.Equal(12968, db.LedgerEntries.Where(e => e.AccountId == SystemAccounts.Cash).Sum(e => e.DebitPaise - e.CreditPaise));   // in the cash drawer
+        }
+        Assert.Empty(await S.Receipts.PendingInvoicesAsync(PartyType.Supplier, supplier));                 // nothing to receive
+        Assert.Equal("", page.Find("#mode").GetAttribute("value") ?? "");                                   // next invoice: choose again
+
+        page.FindAll("button").First(b => b.TextContent.Contains("Previous")).Click();
+        page.WaitForAssertion(() => Assert.Equal("Paid", page.Find("#paystatus").TextContent.Trim()));
+        Assert.Equal("Cash", page.Find("#mode").GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task SI_27_Credit_Invoice_Is_Not_Paid_And_Waits_For_A_Receipt()
+    {
+        var (supplier, _) = await SupplierWithVehicleAsync();
+        var page = RenderComponent<SalesInvoice>();
+        page.Find("#vcode").Change("A2");
+        page.Find("#mode").Change("Credit");
+        FillTimes(page); page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+
+        page.WaitForAssertion(() => Assert.Contains("Invoice 1 saved for ₹129.68: Credit, Not paid until a receipt is recorded.", page.Markup));
+        var pending = await S.Receipts.PendingInvoicesAsync(PartyType.Supplier, supplier);
+        Assert.Equal("1", pending.Single().DisplayNo);
+        Assert.True((await S.Receipts.CreateAsync(new WaterBilling.Services.Accounts.ReceiptForm { PartyId = supplier, Amount = 129.68m, InvoiceIds = [pending.Single().Id] })).Ok);
+        using var db = Db.NewContext();
+        Assert.Equal(InvoiceStatus.Paid, db.Invoices.Single().Status);
     }
 
     [Fact]
@@ -293,6 +338,7 @@ public class SalesInvoiceUiTests : UiTest
         await SupplierWithVehicleAsync();
         var page = RenderComponent<SalesInvoice>();
         page.Find("#vcode").Change("A2");
+        page.Find("#mode").Change("Credit");
         page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
 
         page.WaitForAssertion(() => Assert.Contains("In Time is required", page.Markup));
@@ -325,10 +371,12 @@ public class SalesInvoiceUiTests : UiTest
         Assert.Equal(73L, second.VolumeTenths);
     }
 
-    // In and Out Time are required (client, Nov 2026): fill them where a test does not set its own.
+    // In and Out Time and the Payment Mode are required: fill them where a test does not set its own.
     private static void FillTimes(IRenderedComponent<SalesInvoice> page)
     {
         if (string.IsNullOrEmpty(page.Find("#intime").GetAttribute("value"))) page.Find("#intime").Change("09:00 AM");
         if (string.IsNullOrEmpty(page.Find("#outtime").GetAttribute("value"))) page.Find("#outtime").Change("11:59 PM");
+        // Payment Mode is required (client, 30/11/2026): Credit unless the test chose one.
+        if (page.FindAll("select#mode").Count == 1 && string.IsNullOrEmpty(page.Find("#mode").GetAttribute("value"))) page.Find("#mode").Change("Credit");
     }
 }

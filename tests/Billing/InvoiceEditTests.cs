@@ -139,6 +139,27 @@ public class InvoiceEditTests : BillingFixture
         Assert.Contains("17500", log.AfterJson);
     }
 
+    [Fact]
+    public async Task Cash_Invoice_Edit_And_Cancel_Keep_The_Cash_Drawer_Right()
+    {
+        var id = (await Inv.CreateAsync(new InvoiceForm { InDate = Day, InTime = "09:00 AM", OutDate = Day, OutTime = "09:30 AM",
+            SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash })).Value;
+        long Cash() { using var db = Db.NewContext(); return db.LedgerEntries.Where(e => e.AccountId == SystemAccounts.Cash).Sum(e => e.DebitPaise - e.CreditPaise); }
+        Assert.Equal(15000, Cash());
+
+        var r = await RevisionFor(id);
+        r.Rate = 175m;
+        Assert.True((await Inv.ReviseAsync(id, r)).Ok);
+        var edited = (await Inv.GetAsync(id))!;
+        Assert.Equal((InvoiceStatus.Paid, 17500L, 17500L), (edited.Status, edited.AmountPaise, edited.AllocatedPaise));
+        Assert.Equal(17500, Cash());                                         // the extra ₹25 was taken in cash
+
+        Assert.True((await Inv.CancelAsync(id, "Wrong vehicle", edited.Version)).Ok);
+        Assert.Equal(0, Cash());                                             // cash given back
+        using var check = Db.NewContext();
+        Assert.Equal(check.LedgerEntries.Sum(e => e.DebitPaise), check.LedgerEntries.Sum(e => e.CreditPaise));
+    }
+
     // ---- Invoice Display search ----
     [Fact]
     public async Task ID_01_Search_By_Number_Vehicle_Status_And_In_Time_Range()

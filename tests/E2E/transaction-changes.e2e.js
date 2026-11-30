@@ -26,6 +26,7 @@ const results = [];
     await p.goto(BASE + '/invoices/new'); await settle();
     await p.fill('#vcode', code); await p.press('#vcode', 'Tab'); await settle();
     await p.locator('#createdby').selectOption({ label: 'Ravi' });
+    await p.locator('#mode').selectOption('Credit');
   };
 
   await step('TXN_E2E_01', 'An invoice without In/Out Time is refused', async () => {
@@ -67,6 +68,25 @@ const results = [];
     const top = (await p.locator('tbody tr').first().locator('td').first().innerText()).trim();
     if (!top.startsWith(firstNo)) throw new Error('newest invoice is now ' + top);
     if (await p.getByText('Cancelled', { exact: false }).locator('xpath=ancestor::tbody').count() > 0 && (await p.locator('tbody').innerText()).includes('Cancelled')) throw new Error('a cancelled invoice appeared');
+  });
+  await step('TXN_E2E_07', 'Cash invoice: Paid at once, not in Receipt pending; Credit invoice waits for a receipt', async () => {
+    await p.goto(BASE + '/invoices/new'); await settle();
+    await p.fill('#vcode', code); await p.press('#vcode', 'Tab'); await settle();
+    await p.locator('#createdby').selectOption({ label: 'Ravi' });
+    if (!(await p.getByRole('button', { name: 'Save', exact: true }).isDisabled())) throw new Error('Save allowed without a mode');
+    await p.locator('#mode').selectOption('Cash');
+    await p.fill('#intime', '04:00 PM'); await p.press('#intime', 'Tab');
+    await p.fill('#outtime', '04:20 PM'); await p.press('#outtime', 'Tab');
+    await btn('Save').click(); await settle();
+    await see('Cash, paid.');
+    const cashNo = (await p.getByText(/Invoice \d+ saved/).first().innerText()).match(/Invoice (\d+)/)[1];
+    await p.goto(BASE + '/invoices'); await settle();
+    const row = p.locator('tbody tr').filter({ hasText: 'Paid · cash at billing' }).first();
+    await row.waitFor({ timeout: 8000 });
+    await p.goto(BASE + '/receipts'); await settle();
+    await p.locator('#rsup').selectOption({ index: 1 }); await settle();
+    const pendingText = await p.locator('.pending').innerText().catch(() => '');
+    if (pendingText.includes('Invoice ' + cashNo + ' ')) throw new Error('cash invoice is pending');
   });
   await step('TXN_E2E_06', 'No browser errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
   fs.writeFileSync(out, JSON.stringify(results, null, 2));

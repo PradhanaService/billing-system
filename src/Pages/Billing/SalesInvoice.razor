@@ -15,8 +15,8 @@
    The toolbar moves through saved invoices (Previous / Next, or Search by number) and shows the one
    chosen read-only on this screen, with View (full page and print) and Edit (saved on the same invoice).
    Saving gives the next invoice number and posts the accounts entries in the same step.
-   No payment is taken here (client change, Nov 2026): every invoice is saved as Not paid (on the
-   supplier's account) and shows Paid only after a Receipt is recorded for it.
+   Payment Mode (client, 30/11/2026): Cash = paid at once, no receipt needed; Credit = Not paid (on the
+   supplier's account) until a Receipt is recorded for it, or the supplier's advance covers it.
    Meter readings of a saved invoice can be corrected (Edit meter readings): the invoices before and
    after it on the same meter follow automatically (MeterReadingService). *@
 
@@ -89,13 +89,30 @@
                     else if (_codeError is not null) { <small class="bad-note">@_codeError</small> }
                 }
             </div>
+            @* Payment Mode (client, 30/11/2026): Cash = paid at the counter, the invoice is Paid at once and needs
+               no receipt; Credit = Not paid, paid later by a receipt (or the supplier's advance). Staff must
+               choose one for every invoice (no default, so a wrong default cannot slip through). *@
             @if (_shown is not null)
             {
-                @* No payment choice on this screen (client change, Nov 2026): every invoice is saved as Not paid
-                   and becomes Paid only when a Receipt is recorded for it. A saved invoice shows its status here. *@
+                <div class="field">
+                    <label for="mode">Payment Mode</label>
+                    <input id="mode" value="@_shown.PaymentMode" readonly />
+                </div>
                 <div class="field">
                     <label>Payment Status</label>
                     <div class="status-box"><span id="paystatus" class="pill @StatusClass(_shown)">@StatusText(_shown)</span></div>
+                </div>
+            }
+            else
+            {
+                <div class="field">
+                    <label for="mode">Payment Mode <span class="req">*</span></label>
+                    <select id="mode" @bind="_modeChoice" @bind:after="OnModeChanged">
+                        <option value="">Choose Cash or Credit</option>
+                        <option value="Cash">Cash (paid now)</option>
+                        <option value="Credit">Credit (pay later by receipt)</option>
+                    </select>
+                    <small>@(_modeChoice == "Cash" ? "Paid now: no receipt needed." : _modeChoice == "Credit" ? "Not paid: record a receipt when the money comes." : "Required.")</small>
                 </div>
             }
             <div class="field">
@@ -313,7 +330,7 @@
 @if (_shown is null)
 {
     <div class="si-actions">
-        <button class="btn btn-primary btn-lg" @onclick="SaveAsync" disabled="@(Busy || _vehicle is null)"><Icon Name="save" Size="18" /> Save</button>
+        <button class="btn btn-primary btn-lg" @onclick="SaveAsync" disabled="@(Busy || _vehicle is null || _modeChoice == "")" title="@(_modeChoice == "" ? "Choose Cash or Credit first" : null)"><Icon Name="save" Size="18" /> Save</button>
         <button class="btn btn-outline btn-lg" @onclick="ResetForm"><Icon Name="recovery" Size="18" /> Clear</button>
     </div>
     @if (_savedId is not null)
@@ -408,6 +425,11 @@
 
     private static PayState StateOf(InvoiceDetail d) => PayStates.For(d.Status, d.PaymentMode, d.AmountPaise, d.AllocatedPaise);
     private static string StatusText(InvoiceDetail d) => PayStates.Text(StateOf(d));
+
+    // ---- Payment Mode: Cash or Credit, chosen for every invoice ----
+    private string _modeChoice = "";
+    private void OnModeChanged() =>
+        _form.PaymentMode = _modeChoice == "Cash" ? InvoicePaymentMode.Cash : InvoicePaymentMode.Credit;
     private static string StatusClass(InvoiceDetail d) => StateOf(d) == PayState.Paid ? "pill-ok" : "pill-bad";
 
     // ---- Meter readings ----
@@ -549,7 +571,10 @@
                 var saved = await Svc.GetAsync(result.Value);
                 _savedId = result.Value;
                 _savedNo = saved?.DisplayNo;
-                ShowOk($"Invoice {_savedNo} saved for ₹{Money.Format(saved?.AmountPaise ?? 0)}. It shows Not paid until a receipt is recorded.");
+                ShowOk(saved?.PaymentMode == InvoicePaymentMode.Cash
+                    ? $"Invoice {_savedNo} saved for ₹{Money.Format(saved.AmountPaise)}: Cash, paid."
+                    : $"Invoice {_savedNo} saved for ₹{Money.Format(saved?.AmountPaise ?? 0)}: Credit, Not paid until a receipt is recorded."
+                      + (saved?.Status == InvoiceStatus.Paid ? " (Paid now from the supplier's advance.)" : ""));
                 ResetForm();
                 await RefreshHeaderAsync();
             }
@@ -572,6 +597,7 @@
     private void ResetForm()
     {
         _rateOverride = false;
+        _modeChoice = "";                    // choose Cash or Credit again for the next invoice
         NewForm(_form.SalesPersonId);
         ApplyMeterStarts();
         _vehicle = null;

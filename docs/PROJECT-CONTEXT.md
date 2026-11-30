@@ -163,7 +163,8 @@ docs/                         spec PDFs, guides, test reports, this file
 | (other) | `/outstanding` | both | Supplier/customer balances (reached from the Dashboard "View details") |
 
 Removed on the client's request: Customer Master screen, Ledger Statement screen, Bill To customer on
-the invoice, Payment Mode on the invoice, Reference No. on receipts/payments (services kept where useful).
+the invoice, Reference No. on receipts/payments (services kept where useful). (Payment Mode was removed in
+Nov 2026 and brought back as Cash / Credit on 30/11/2026, see 7.4.)
 
 Design: palette "Chathams Blue & Pampas" (`--accent #10497A`, `--top1 #0B3457`, `--ink #17283A`,
 `--tint #F4F3EE` ...), tokens at the top of `src/wwwroot/app.css`. Phosphor icons: Duotone in menu,
@@ -186,7 +187,8 @@ page headers, cards and section titles; Regular in buttons.
 - Every event posts balanced lines (total debit = total credit) through `LedgerPoster.PostAsync`.
 - Ledger lines are append-only (SQLite triggers `TR_LedgerEntries_NoUpdate/NoDelete`, same for ActivityLogs).
 - Corrections = `LedgerPoster.ReverseAsync` (swap Dr/Cr, cite the original), never edits.
-- Posting codes: P1 credit sale (Dr Party, Cr Water Sales); P2 cash sale (no longer created from screens);
+- Posting codes: P1 credit sale (Dr Party, Cr Water Sales); P2 cash sale (P1 + Dr Cash in Hand, Cr Party:
+  the trip shows on the supplier's statement and nets to zero);
   P3 receipt (Dr Cash/Bank/UPI, Cr Party; split by vehicle for matched invoices, untagged "on account" rest);
   P4 expense payment (Dr Expense, Cr Cash/Bank/UPI); P5 refund to party (Dr Party, Cr Cash/Bank/UPI);
   P8/P9 cash short/over at day close; P10 opening balance; P11 cancellation (reversal).
@@ -206,8 +208,15 @@ page headers, cards and section titles; Regular in buttons.
 ### 7.4 Sales invoice (one trip)
 - Staff type the **vehicle code**; name, supplier, capacity and rate fill in from Vehicle Master.
 - Amount = trips (1) x rate. No GST.
-- **No payment choice on the invoice** (client, Nov 2026): every invoice is saved **Not paid** on the
-  supplier's account (credit, P1) and becomes **Paid** only through a receipt (or an advance, 7.7).
+- **Payment Mode: Cash or Credit** (client, 30/11/2026), chosen for **every** invoice (no default: Save stays
+  off until one is chosen; it resets after each save).
+  - **Cash** = the supplier pays at the counter: the invoice is saved **Paid** at once (P2 posting, money in
+    Cash in Hand, counted in the day's cash and Dashboard "Cash Sales"). **No receipt** is needed and it never
+    appears in Receipt's pending invoices. Invoice Display shows "Paid · cash at billing".
+  - **Credit** = pay later: the invoice is saved **Not paid** (P1) and is paid by a **receipt** later
+    (Receipt > pending invoices, 7.7), or straight away by the supplier's advance if it covers the whole trip.
+  - The mode cannot be changed on Edit (cancel and create a new invoice instead). Editing a Cash invoice's
+    rate keeps it Paid and posts the difference in cash; cancelling it gives the cash back (reversal).
 - Bill To is always the vehicle's supplier.
 - "Created by": Admin login = Admin; Sales login must pick a name.
 - Trip Timing: In and Out date (picked) and time (typed, e.g. `11:05 AM`); **both are required**
@@ -337,13 +346,13 @@ Enums are stored as text (e.g. `Role = 'Admin'`, `Status = 'Active'`).
 
 ## 9. Testing
 
-- `dotnet test tests` runs **467 automated tests** (all passing on 30/11/2026): unit tests for services
+- `dotnet test tests` runs **470 automated tests** (all passing on 30/11/2026): unit tests for services
   (named by requirement ID where one exists), bUnit screen tests (`tests/Ui`), HTTP tests against the
   whole app (`tests/Web`, `tests/Integration/HttpIntegrationTests.cs`), integration tests of a full
   business day (`tests/Integration/FullDayIntegrationTests.cs`, INT_01-05).
 - Browser checks (Playwright, run by hand against a fresh app on `http://localhost:5300`, in this order):
   `tests/E2E/full-day.e2e.js` (18 steps), `meter-edit.e2e.js` (8), `advance-payments.e2e.js` (7),
-  `transaction-changes.e2e.js` (6). All 39 steps passed on 30/11/2026.
+  `transaction-changes.e2e.js` (7). All 40 steps passed on 30/11/2026. Scripts choose Credit unless a step tests Cash.
 - Test invoices must carry In/Out times (required); tests use 05/11/2026 09:00 AM to 11:59 PM by default.
   Usage: `node tests/E2E/full-day.e2e.js results.json shots-folder`.
 - Test helpers: `tests/Data/TestDatabase.cs` (in-memory SQLite with the real migrations; clock fixed at
@@ -389,7 +398,8 @@ bash installer/build-installer.sh        # tests -> publish service + window (wi
 2. Two roles only (Admin, shared Sales login) with a Sales Persons name list.
 3. Billing per trip only (no volume billing); invoice numbers are plain numbers.
 4. Customer Master, Ledger Statement, Bill To customer, Day Sales menu item removed from screens.
-5. **No payment mode on the invoice**: all invoices start Not paid; paid only by receipts/advance.
+5. Payment mode on the invoice: removed in Nov 2026 (all invoices Not paid), **brought back on 30/11/2026 as
+   Cash (paid at once, no receipt) / Credit (paid later by receipt)**, chosen for every invoice, no default.
 6. Reference No. removed from receipts and payments; voucher numbers shown without RV-/PV-.
 7. Invoice edit is saved on the same invoice and number (30/11/2026; before that: cancel + corrected copy).
    The ledger is still corrected by reversal + new posting (JV), never edited.
@@ -410,10 +420,6 @@ All of these were requested or approved by the client/developer; the client shou
 
 ## 13. Open items and ideas (not built)
 
-- **ON HOLD (client to decide): Cash / Credit option on the Sales Invoice** (request #5 of 30/11/2026).
-  It would reverse the November decision "no payment mode; invoices are paid only by receipts". If brought
-  back: Cash = paid at billing (P2 posting, counted in the day's cash, status Paid); Credit = as today.
-  Decide the default (Cash or Credit) before building.
 - **Waiting advance smaller than a trip** (e.g. ₹100 advance, ₹150 trips) is never used automatically.
   Proposed: on the Receipt screen, count the waiting advance first when invoices are ticked, so the
   supplier pays only the difference (₹50). Awaiting the client's decision.
@@ -463,4 +469,5 @@ neighbours following; Phosphor icons; forgotten-password recovery (database edit
 changes of 28/11/2026 (meters editable in Edit, Start not editable, payment history ledger filter,
 advance payments), followed by "no part payments" and "advance only for whole trips".
 30/11/2026 transaction-module round: In/Out time required, Invoice Display "View" button, edit saved on the
-same invoice, rate for one trip only, End meter reading pre-filled; Cash/Credit option ON HOLD.
+same invoice, rate for one trip only, End meter reading pre-filled. Then Cash / Credit on the invoice
+(Cash = paid at once, no receipt; Credit = receipt later).
