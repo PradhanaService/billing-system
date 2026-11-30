@@ -158,7 +158,7 @@ public class LedgerMasterServiceTests : BillingFixture
         Assert.True((await Svc.Ledgers.SetSeriesStartAsync("INVOICE", 7232)).Ok);
         Assert.Equal("7232", await Svc.Invoices.PeekNextNumberAsync());
 
-        await Svc.Invoices.CreateAsync(new WaterBilling.Services.Billing.InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 });
+        await Svc.Invoices.CreateAsync(new WaterBilling.Services.Billing.InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 });
         Assert.False((await Svc.Ledgers.SetSeriesStartAsync("INVOICE", 1)).Ok);
         Assert.Equal("7233", await Svc.Invoices.PeekNextNumberAsync());
     }

@@ -11,7 +11,7 @@ public class TripDetailsTests : BillingFixture
     private InvoiceService Inv => Svc.Invoices;
     private static readonly DateOnly Day = new(2026, 11, 5);
 
-    private InvoiceForm Form() => new() { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash };
+    private InvoiceForm Form() => new() { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash };
 
     [Theory]
     [InlineData("11:05 AM", 11, 5)]
@@ -57,7 +57,7 @@ public class TripDetailsTests : BillingFixture
     public async Task SI_05_A_Typed_Time_Without_A_Date_Or_In_A_Bad_Shape_Is_Refused()
     {
         var f = Form();
-        f.InTime = "11:05 AM";
+        f.InDate = null; f.InTime = "11:05 AM";
         Assert.Contains("pick the date", (await Inv.CreateAsync(f)).Error);
         f.InDate = Day; f.InTime = "11.05.33";
         Assert.Contains("type the time like 11:05 AM", (await Inv.CreateAsync(f)).Error);
@@ -124,5 +124,22 @@ public class TripDetailsTests : BillingFixture
         Assert.Equal((1105L, "1"), (starts[1].EndTenths!.Value, starts[1].FromInvoiceNo));     // meter 2: still from invoice 1
         Assert.Null(starts[2].FromInvoiceNo);                                                   // meter 3 never used
         Assert.Equal(28470.0m, starts[0].Kl);
+    }
+
+    [Theory]
+    [InlineData(true, false, "In Time is required")]
+    [InlineData(false, true, "Out Time is required")]
+    public async Task SI_09_In_Time_And_Out_Time_Are_Required(bool clearIn, bool clearOut, string message)
+    {
+        var f = Form();
+        if (clearIn) { f.InDate = null; f.InTime = null; }
+        if (clearOut) { f.OutDate = null; f.OutTime = null; }
+
+        var r = await Inv.CreateAsync(f);
+
+        Assert.False(r.Ok);
+        Assert.Contains(message, r.Error);
+        using var db = Db.NewContext();
+        Assert.Empty(db.Invoices);
     }
 }

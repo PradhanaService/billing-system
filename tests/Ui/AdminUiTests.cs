@@ -55,7 +55,7 @@ public class AdminUiTests : UiTest
         Db.AddSalesPerson("Kumar");
         var (_, vehicle) = await SupplierWithVehicleAsync(rate: 150);
         Me.User = Db.AddUser(UserRole.SalesPerson);
-        await S.Invoices.CreateAsync(new InvoiceForm { VehicleId = vehicle, Rate = 150, SalesPersonId = ravi });
+        await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = vehicle, Rate = 150, SalesPersonId = ravi });
         Me.User = Db.AddUser(UserRole.Admin, "admin");
 
         var page = RenderComponent<WaterBilling.Pages.Admin.ActivityLog>();

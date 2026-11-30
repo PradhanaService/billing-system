@@ -12,14 +12,14 @@ public class ReceiptPendingInvoicesTests : BillingFixture
     private ReceiptService Rcp => Svc.Receipts;
 
     private async Task<long> Credit(long vehicle, decimal rate) =>
-        (await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = vehicle, Rate = rate, PaymentMode = InvoicePaymentMode.Credit })).Value;
+        (await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = vehicle, Rate = rate, PaymentMode = InvoicePaymentMode.Credit })).Value;
 
     [Fact]
     public async Task RCP_01_Pending_List_Shows_Only_Unpaid_Invoices_Of_That_Party_Newest_First()
     {
         var a = await Credit(TripVehicle, 150);
         var b = await Credit(VolumeVehicle, 129.68m);
-        await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash });
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash });
 
         var pending = await Rcp.PendingInvoicesAsync(PartyType.Supplier, Supplier);
 

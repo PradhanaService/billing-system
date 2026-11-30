@@ -16,7 +16,7 @@ public class AdvanceTests : BillingFixture
 
     private async Task<long> Trip(decimal rate = 150, long? vehicle = null)
     {
-        var r = await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = vehicle ?? TripVehicle, Rate = rate });
+        var r = await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = vehicle ?? TripVehicle, Rate = rate });
         Assert.True(r.Ok, r.Error);
         return r.Value;
     }

@@ -141,7 +141,7 @@ public class RecoveryServiceTests : BillingFixture
     public async Task Sales_Person_Used_On_Invoices_Keeps_Its_Name_On_Them_Forever()
     {
         var invoice = (await Svc.Invoices.CreateAsync(new WaterBilling.Services.Billing.InvoiceForm
-            { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 })).Value;
+            { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 })).Value;
         Me.User = Db.AddUser(UserRole.Admin, "boss");
         await Svc.SalesPersons.RemoveAsync(Seller);
 

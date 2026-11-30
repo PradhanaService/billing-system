@@ -61,7 +61,7 @@
         <div class="field"><label for="ito">To date</label><input id="ito" type="date" @bind="_to" /></div>
         <div class="field"><label for="itf">Time from</label><input id="itf" placeholder="09:00 AM" @bind="_timeFrom" /></div>
         <div class="field"><label for="itt">Time to</label><input id="itt" placeholder="06:00 PM" @bind="_timeTo" /></div>
-        <button class="btn btn-primary" @onclick="LoadAsync"><Icon Name="search" Size="16" /> Search</button>
+        <button class="btn btn-primary" @onclick="LoadAsync"><Icon Name="eye" Size="16" /> View</button>
         <button class="btn" @onclick="ClearAsync">Clear</button>
     </div>
     <p class="muted id-note">Time from / Time to filter by the invoice In Time, e.g. only trips between 09:00 AM and 06:00 PM.</p>

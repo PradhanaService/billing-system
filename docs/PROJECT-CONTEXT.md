@@ -1,7 +1,7 @@
 # Water Supply & Fleet Billing System: project context for any AI assistant
 
 > **Read this first, completely.** It is the single, up-to-date description of the application
-> (as of 29/11/2026, branch `feature/37-design-v2`, last commit `f2b0627`).
+> (as of 30/11/2026, branch `feature/37-design-v2`).
 > It replaces earlier notes wherever they disagree: older files in `/docs` (architecture.md,
 > database.md, user-guide.md, test-report.md, ...) were written before the client's Nov 2026 changes.
 > `CLAUDE.md` in the repo root is the original project brief and working rules; the business rules
@@ -149,7 +149,7 @@ docs/                         spec PDFs, guides, test reports, this file
 | Vehicle Master | `/vehicles` | both | List first (search, supplier filter, show active/inactive/all); Add vehicle form: code (letter+number, never reused), vehicle no., supplier, capacity (L), rate per trip, status |
 | Ledger Master | `/ledgers` | both | Expense ledgers (Vehicle Maintenance, Fuel Expense, Oil Change, Others + user-made); system ledgers locked; starting invoice number |
 | Sales Invoice | `/invoices/new` | both | Create a trip invoice; Previous / Next / Search through saved invoices; View, Edit, Edit meter readings |
-| Invoice Display | `/invoices` | both | Search/filter list (text, search-in, supplier, status, dates, time range), 5 stat cards, status pills, Edit (asks who is editing), View, Print |
+| Invoice Display | `/invoices` | both | Filter list (text, search-in, supplier, status, dates, time range) with a **View** button, 5 stat cards, status pills, Edit (asks who is editing), View, Print |
 | (view) | `/invoices/{id}` | both | Read-only invoice, PDF print |
 | (edit) | `/invoices/{id}/edit` | both | Edit capacity, rate, In/Out time, meter End readings |
 | Receipt | `/receipts` | both | Money from a supplier against ticked pending invoices; advance; Receipt History pop-up (cancel) |
@@ -210,9 +210,12 @@ page headers, cards and section titles; Regular in buttons.
   supplier's account (credit, P1) and becomes **Paid** only through a receipt (or an advance, 7.7).
 - Bill To is always the vehicle's supplier.
 - "Created by": Admin login = Admin; Sales login must pick a name.
-- Trip Timing: In and Out date (picked) and time (typed, e.g. `11:05 AM`); Out cannot be before In.
-  Dates default to today's business date.
-- Changing the rate from the vehicle's rate needs a reason and is logged.
+- Trip Timing: In and Out date (picked) and time (typed, e.g. `11:05 AM`); **both are required**
+  (client, 30/11/2026; also on Edit); Out cannot be before In. Dates default to today's business date.
+  Code: `TripDetails.RequiredTimes`.
+- **Rate for this trip only** (client, 30/11/2026): "Change rate for this trip" under the Rate box opens a
+  "Rate for this trip only" section (rate + required reason). Only this invoice gets that rate; Vehicle Master
+  keeps its rate for future trips. Logged as `INVOICE_RATE_OVERRIDDEN`; the invoice's `RateSource` = Overridden.
 - Save = invoice + ledger posting in **one database transaction**.
 - Payment status shown on a saved invoice: **Not paid / Paid / Cancelled** (Part paid can no longer
   happen for new data, see 7.7).
@@ -223,7 +226,10 @@ page headers, cards and section titles; Regular in buttons.
   It is typed only on a meter's **first** trip.
 - **Only End readings are typed or corrected.** Correcting an End makes the **next** trip's Start
   follow automatically. A wrong Start is fixed by correcting the previous trip's End.
-- An empty End = the meter was not used on that trip.
+- **The End box is pre-filled with the last End reading** (client, 30/11/2026), so staff only change the
+  last digits of the meters used on the trip.
+- An empty End, or an **End equal to its Start**, = the meter was not used on that trip (not saved).
+  For a used meter the End must be higher than the Start.
 - Clearing an End on a saved invoice takes the meter off that trip; the next trip then starts where
   the previous one ended.
 - **Meter replaced or reset:** only the **Admin** can type a new Start (tick "Meter replaced or reset"
@@ -238,12 +244,17 @@ page headers, cards and section titles; Regular in buttons.
   `InvoiceService.ChainedMetersAsync` (new invoices), `InvoiceService.EditAsync` (edit page).
 
 ### 7.6 Editing and cancelling invoices
-- **Edit (Invoice Display > Edit):** capacity, rate, In/Out time, meter End readings.
-  - Only meter readings changed: corrected **on the same invoice** (same number).
-  - Capacity/rate/times changed: the original is **cancelled with a reversal** and a **corrected copy**
-    with the next number is issued (`ReplacesInvoiceId` / `ReplacedByInvoiceId`); receipts move to the copy;
-    the new amount cannot be below money already received. New meter readings go on the copy.
-  - Sales login must say which sales person is editing. Logged `INVOICE_EDITED`.
+- **Edit (Invoice Display > Edit):** capacity, rate, In/Out time (required), meter End readings.
+  **Always saved on the SAME invoice, same number** (client, 30/11/2026).
+  - Money changes (rate/capacity/times): the old ledger posting is **reversed** (REV-n) and the corrected
+    one is **posted as a journal entry** (JV-n, so no invoice number is used up), both with the invoice's
+    own date as value date (`LedgerPoster.PostAsync(valueDate:)`). The invoice's `VoucherId` points to the JV.
+    Receipts stay with the invoice; the new amount cannot be below money already received; a higher
+    amount is paid from the advance only if the advance covers all of it.
+  - Meter End changes: on the same invoice, the next trip follows (7.5).
+  - Sales login must say which sales person is editing. Logged `INVOICE_EDITED` with before/after values.
+  - Older data may still contain "corrected copies" from the earlier rule (`ReplacesInvoiceId` /
+    `ReplacedByInvoiceId`); they keep displaying correctly and the meter chain handles them.
 - **Cancel:** needs a reason, reverses the posting, keeps the number, status Cancelled.
   If a receipt was ticked for the invoice, that receipt must be cancelled first; money that came from an
   **advance** simply goes back to the advance.
@@ -326,12 +337,14 @@ Enums are stored as text (e.g. `Role = 'Admin'`, `Status = 'Active'`).
 
 ## 9. Testing
 
-- `dotnet test tests` runs **461 automated tests** (all passing at `f2b0627`): unit tests for services
+- `dotnet test tests` runs **467 automated tests** (all passing on 30/11/2026): unit tests for services
   (named by requirement ID where one exists), bUnit screen tests (`tests/Ui`), HTTP tests against the
   whole app (`tests/Web`, `tests/Integration/HttpIntegrationTests.cs`), integration tests of a full
   business day (`tests/Integration/FullDayIntegrationTests.cs`, INT_01-05).
 - Browser checks (Playwright, run by hand against a fresh app on `http://localhost:5300`, in this order):
-  `tests/E2E/full-day.e2e.js` (18 steps), `meter-edit.e2e.js` (8), `advance-payments.e2e.js` (7).
+  `tests/E2E/full-day.e2e.js` (18 steps), `meter-edit.e2e.js` (8), `advance-payments.e2e.js` (7),
+  `transaction-changes.e2e.js` (6). All 39 steps passed on 30/11/2026.
+- Test invoices must carry In/Out times (required); tests use 05/11/2026 09:00 AM to 11:59 PM by default.
   Usage: `node tests/E2E/full-day.e2e.js results.json shots-folder`.
 - Test helpers: `tests/Data/TestDatabase.cs` (in-memory SQLite with the real migrations; clock fixed at
   05/11/2026 10:00 UTC), `TestServices`, `tests/Billing/BillingFixture.cs`, `tests/Ui/UiTest.cs`,
@@ -378,7 +391,8 @@ bash installer/build-installer.sh        # tests -> publish service + window (wi
 4. Customer Master, Ledger Statement, Bill To customer, Day Sales menu item removed from screens.
 5. **No payment mode on the invoice**: all invoices start Not paid; paid only by receipts/advance.
 6. Reference No. removed from receipts and payments; voucher numbers shown without RV-/PV-.
-7. Invoice edit = cancel + corrected copy for money fields; meter-only edits in place.
+7. Invoice edit is saved on the same invoice and number (30/11/2026; before that: cancel + corrected copy).
+   The ledger is still corrected by reversal + new posting (JV), never edited.
 8. Receipts: invoices ticked by hand (spec said automatic oldest-first in V1.0).
 9. **Advance payments**: extra money kept on account and used automatically, only for whole trips.
 10. **No part payments** on receipts.
@@ -388,12 +402,18 @@ bash installer/build-installer.sh        # tests -> publish service + window (wi
 13. Password Management replaces Users & Roles (Admin sets passwords directly).
 14. Backup folder chosen by the Admin; Restore and Delete all data added (Admin only, safety copy first).
 15. Phosphor Icons; Chathams Blue & Pampas palette.
+16. In/Out Time required; End meter box pre-filled with the last End (End = Start means not used);
+    rate can be changed for one trip only (reason required); Invoice Display "Search" button renamed "View".
 All of these were requested or approved by the client/developer; the client should confirm them in writing.
 
 ---
 
 ## 13. Open items and ideas (not built)
 
+- **ON HOLD (client to decide): Cash / Credit option on the Sales Invoice** (request #5 of 30/11/2026).
+  It would reverse the November decision "no payment mode; invoices are paid only by receipts". If brought
+  back: Cash = paid at billing (P2 posting, counted in the day's cash, status Paid); Credit = as today.
+  Decide the default (Cash or Credit) before building.
 - **Waiting advance smaller than a trip** (e.g. ₹100 advance, ₹150 trips) is never used automatically.
   Proposed: on the Receipt screen, count the waiting advance first when invoices are ticked, so the
   supplier pays only the difference (₹50). Awaiting the client's decision.
@@ -442,3 +462,5 @@ mode (Not paid until receipt); meter Start carried from previous End; meter read
 neighbours following; Phosphor icons; forgotten-password recovery (database edit); then the four client
 changes of 28/11/2026 (meters editable in Edit, Start not editable, payment history ledger filter,
 advance payments), followed by "no part payments" and "advance only for whole trips".
+30/11/2026 transaction-module round: In/Out time required, Invoice Display "View" button, edit saved on the
+same invoice, rate for one trip only, End meter reading pre-filled; Cash/Credit option ON HOLD.

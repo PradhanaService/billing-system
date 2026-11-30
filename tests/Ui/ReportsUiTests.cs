@@ -17,8 +17,8 @@ public class ReportsUiTests : UiTest
         (_kaveri, _a2) = await SupplierWithVehicleAsync();
         (_city, _c78) = await SupplierWithVehicleAsync("City Water Supply", "C78", "TN 66 K 7807", 150m);
         var ravi = Db.AddSalesPerson("Ravi");
-        await S.Invoices.CreateAsync(new InvoiceForm { VehicleId = _a2, Rate = 129.68m, SalesPersonId = ravi, InDate = new DateOnly(2026, 11, 5), InTime = "11:30 AM" });
-        await S.Invoices.CreateAsync(new InvoiceForm { VehicleId = _c78, Rate = 150m, PaymentMode = InvoicePaymentMode.Cash, SalesPersonId = ravi });
+        await S.Invoices.CreateAsync(new InvoiceForm { OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = _a2, Rate = 129.68m, SalesPersonId = ravi, InDate = new DateOnly(2026, 11, 5), InTime = "11:30 AM" });
+        await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = _c78, Rate = 150m, PaymentMode = InvoicePaymentMode.Cash, SalesPersonId = ravi });
     }
 
     [Fact]

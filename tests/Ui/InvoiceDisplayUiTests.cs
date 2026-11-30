@@ -23,7 +23,7 @@ public class InvoiceDisplayUiTests : UiTest
             (_supplier, _vehicle) = await SupplierWithVehicleAsync();
             _ravi = Db.AddSalesPerson("Ravi");
         }
-        return (await S.Invoices.CreateAsync(new InvoiceForm { VehicleId = _vehicle, Rate = 129.68m, PaymentMode = mode, SalesPersonId = _ravi,
+        return (await S.Invoices.CreateAsync(new InvoiceForm { OutDate = Day, OutTime = "11:59 PM", VehicleId = _vehicle, Rate = 129.68m, PaymentMode = mode, SalesPersonId = _ravi,
                                                                InDate = Day, InTime = inTime })).Value;
     }
 
@@ -54,7 +54,7 @@ public class InvoiceDisplayUiTests : UiTest
 
         page.Find("#itf").Change("09:00 AM");
         page.Find("#itt").Change("06:00 PM");
-        page.FindAll("button").First(b => b.TextContent.Trim() == "Search").Click();
+        page.FindAll("button").First(b => b.TextContent.Trim() == "View").Click();
 
         page.WaitForAssertion(() => Assert.DoesNotContain("08:15 AM", page.Markup));
         Assert.Contains("02:10 PM", page.Markup);
@@ -67,7 +67,7 @@ public class InvoiceDisplayUiTests : UiTest
         var page = RenderComponent<InvoiceDisplay>();
 
         page.Find("#itf").Change("nine");
-        page.FindAll("button").First(b => b.TextContent.Trim() == "Search").Click();
+        page.FindAll("button").First(b => b.TextContent.Trim() == "View").Click();
 
         page.WaitForAssertion(() => Assert.Contains("Type the times like 09:00 AM", page.Markup));
     }
@@ -104,7 +104,7 @@ public class InvoiceDisplayUiTests : UiTest
     }
 
     [Fact]
-    public async Task ID_15_Edit_Screen_Changes_Only_Capacity_Rate_And_Times_And_Issues_A_Copy()
+    public async Task ID_15_Edit_Screen_Saves_Capacity_Rate_And_Times_On_The_Same_Invoice()
     {
         var id = await InvoiceAsync(InvoicePaymentMode.Credit, "10:05 AM");
         var nav = Services.GetRequiredService<NavigationManager>();
@@ -118,11 +118,10 @@ public class InvoiceDisplayUiTests : UiTest
         page.Find("#eouttime").Change("10:30 AM");
         page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
 
-        page.WaitForAssertion(() => Assert.Contains("corrected copy is invoice", page.Markup));
-        Assert.Contains("₹150.00", page.Markup);
+        page.WaitForAssertion(() => Assert.Contains("Saved. Invoice 1 is updated (₹150.00)", page.Markup));
         using var db = Db.NewContext();
-        Assert.Equal(InvoiceStatus.Cancelled, db.Invoices.Single(i => i.Id == id).Status);
-        Assert.Equal(id, db.Invoices.Single(i => i.Id != id).ReplacesInvoiceId);
+        var same = db.Invoices.Single();
+        Assert.Equal((id, InvoiceStatus.Posted, 15000L), (same.Id, same.Status, same.AmountPaise));
     }
 
     [Fact]
@@ -140,8 +139,8 @@ public class InvoiceDisplayUiTests : UiTest
     public async Task MTR_13_Edit_Screen_Changes_Meter_End_Readings_On_The_Same_Invoice_With_Start_Locked()
     {
         if (_vehicle == 0) { (_supplier, _vehicle) = await SupplierWithVehicleAsync(); _ravi = Db.AddSalesPerson("Ravi"); }
-        var first = (await S.Invoices.CreateAsync(new InvoiceForm { VehicleId = _vehicle, Rate = 129.68m, SalesPersonId = _ravi, Meter1Start = 100m, Meter1End = 110m })).Value;
-        var second = (await S.Invoices.CreateAsync(new InvoiceForm { VehicleId = _vehicle, Rate = 129.68m, SalesPersonId = _ravi, Meter1End = 120m })).Value;
+        var first = (await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = _vehicle, Rate = 129.68m, SalesPersonId = _ravi, Meter1Start = 100m, Meter1End = 110m })).Value;
+        var second = (await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = _vehicle, Rate = 129.68m, SalesPersonId = _ravi, Meter1End = 120m })).Value;
         Services.GetRequiredService<NavigationManager>().NavigateTo($"/invoices/{first}/edit?by={_ravi}");
         var page = RenderComponent<InvoiceEdit>(p => p.Add(x => x.Id, first));
 
@@ -154,9 +153,10 @@ public class InvoiceDisplayUiTests : UiTest
         page.Find("#emreason").Input("Misread the dial");
         page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
 
-        page.WaitForAssertion(() => Assert.Contains("Meter readings of invoice 1 saved. Meter readings also updated on: invoice 2, Meter 1 start: 110.0 → 108.5", page.Markup));
+        page.WaitForAssertion(() => Assert.Contains("Saved. Invoice 1 is updated", page.Markup));
+        Assert.Contains("Meter readings also updated on: invoice 2, Meter 1 start: 110.0 → 108.5", page.Markup);
         using var db = Db.NewContext();
-        Assert.Equal(2, db.Invoices.Count());                                       // no corrected copy for a meter-only change
+        Assert.Equal(2, db.Invoices.Count());                                       // edits never add invoices
         Assert.Equal(1085L, db.Invoices.Single(i => i.Id == second).Meter1StartTenths);
     }
 }

@@ -53,7 +53,7 @@ public class BackupRestoreTests : IDisposable, IDbContextFactory<AppDbContext>
     private LedgerPoster Poster => new(_clock, new BusinessCalendar(_clock));
     private SupplierService Suppliers => new(this, _me, _clock, Poster);
     private void Invoice() => Assert.True(new InvoiceService(this, _me, _clock, Poster, new BusinessCalendar(_clock))
-        .CreateAsync(new InvoiceForm { VehicleId = _vehicle, Rate = 150, SalesPersonId = _seller }).Result.Ok);
+        .CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = _vehicle, Rate = 150, SalesPersonId = _seller }).Result.Ok);
     private int Invoices() { using var db = CreateDbContext(); return db.Invoices.Count(); }
 
     [Fact]
@@ -164,7 +164,7 @@ public class BackupRestoreTests : IDisposable, IDbContextFactory<AppDbContext>
         }
         var supplier = (await Suppliers.CreateAsync(new SupplierForm { Name = "City Water", ShortName = "City", Phone = "9000000000" })).Value;
         var vehicle = (await new VehicleService(this, _me, _clock).CreateAsync(new VehicleForm { Code = "C1", VehicleNo = "TN 01 A", SupplierId = supplier, TankCapacityLitres = 9000, Rate = 100 })).Value;
-        var inv = await new InvoiceService(this, _me, _clock, Poster, new BusinessCalendar(_clock)).CreateAsync(new InvoiceForm { VehicleId = vehicle, Rate = 100 });
+        var inv = await new InvoiceService(this, _me, _clock, Poster, new BusinessCalendar(_clock)).CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = vehicle, Rate = 100 });
         Assert.True(inv.Ok, inv.Error);
         using var after = CreateDbContext();
         Assert.Equal("1", after.Invoices.Single().DisplayNo);

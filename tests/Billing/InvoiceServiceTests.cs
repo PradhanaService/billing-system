@@ -12,7 +12,7 @@ public class InvoiceServiceTests : BillingFixture
     private InvoiceService Inv => Svc.Invoices;
 
     private InvoiceForm TripForm(InvoicePaymentMode mode = InvoicePaymentMode.Credit, int trips = 1) =>
-        new() { SalesPersonId = Seller, VehicleId = TripVehicle, Trips = trips, Rate = 150, PaymentMode = mode };
+        new() { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Trips = trips, Rate = 150, PaymentMode = mode };
 
     [Theory]
     [InlineData(1, 15000)]
@@ -38,7 +38,7 @@ public class InvoiceServiceTests : BillingFixture
         {
             db.Database.ExecuteSqlRaw("UPDATE Vehicles SET BillingBasis = 'Volume' WHERE Id = {0}", VolumeVehicle);
         }
-        var id = (await Inv.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = VolumeVehicle, Rate = 129.68m, Trips = 2 })).Value;
+        var id = (await Inv.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = VolumeVehicle, Rate = 129.68m, Trips = 2 })).Value;
         var inv = (await Inv.GetAsync(id))!;
         Assert.Equal(25936, inv.AmountPaise);
         Assert.Equal("2", inv.Quantity);
@@ -51,7 +51,7 @@ public class InvoiceServiceTests : BillingFixture
         // Client change, Nov 2026: invoice numbers are numbers only.
         Assert.Equal("1", await Inv.PeekNextNumberAsync());
         await Inv.CreateAsync(TripForm());
-        var bad = await Inv.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = 9999, Rate = 150 });   // fails
+        var bad = await Inv.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = 9999, Rate = 150 });   // fails
         await Inv.CreateAsync(TripForm());
 
         Assert.False(bad.Ok);
@@ -158,7 +158,7 @@ public class InvoiceServiceTests : BillingFixture
         var s = (await Svc.Suppliers.GetAsync(Supplier))!;
         s.Status = RecordStatus.Inactive;
         await Svc.Suppliers.UpdateAsync(Supplier, s);
-        var result = await Inv.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = VolumeVehicle, Rate = 129.68m });
+        var result = await Inv.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = VolumeVehicle, Rate = 129.68m });
         Assert.False(result.Ok);
         Assert.Contains("cannot be invoiced", result.Error);
     }

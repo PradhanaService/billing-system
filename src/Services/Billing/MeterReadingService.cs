@@ -13,8 +13,9 @@ namespace WaterBilling.Services.Billing;
 //     It is typed only for a meter's very first trip (there is no previous reading).
 //   - Only End readings are typed or corrected. A corrected End becomes the Start of the next trip
 //     on that meter. A wrong Start is fixed by correcting the previous trip's End.
-//   - An empty End means the meter was not used on that trip (its Start is cleared too); the next
-//     trip then starts where the previous one ended.
+//   - An empty End, or an End equal to the Start, means the meter was not used on that trip (its Start
+//     is cleared too); the next trip then starts where the previous one ended. (The Sales Invoice
+//     pre-fills each End with the previous End, so staff only change the meters they used.)
 //   - Meter replaced or reset (the dial starts again): only the Admin may type a new Start, with a reason.
 // Trip order = invoice number, where a corrected copy (Edit) takes the place of the invoice it replaced.
 // Cancelled invoices are not part of the chain. Readings never change any amount (billing is per trip),
@@ -189,6 +190,7 @@ public class MeterReadingService(IDbContextFactory<AppDbContext> dbFactory, ICur
                 s = typed;
             }
 
+            if (e is not null && e == s) { e = null; s = null; }              // End = Start: meter not used on this trip
             if (s == oldS && e == oldE) continue;
             if (e is { } en && s is { } st && en < st)
                 return No($"Meter {m}: the end reading cannot be lower than the start reading ({Volume.Format(st)}).");

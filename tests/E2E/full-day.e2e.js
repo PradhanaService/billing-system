@@ -130,14 +130,14 @@ const results = [];
     if (pdf.status() !== 200 || (pdf.headers()['content-type'] || '') !== 'application/pdf') throw new Error('pdf ' + pdf.status());
     await p.screenshot({ path: `${shots}/E2E_14-report.png`, fullPage: true });
   });
-  await step('E2E_15', 'Invoice Edit: Ravi corrects the rate; a corrected copy is issued', async () => {
+  await step('E2E_15', 'Invoice Edit: Ravi corrects the rate; saved on the same invoice 1', async () => {
     await p.goto(BASE + '/invoices'); await settle();
     await btn('Edit').first().click();
     await p.locator('#ewho').selectOption({ label: 'Ravi' });
     await btn('Continue').click(); await settle();
     await p.fill('#erate', '130'); await p.press('#erate', 'Tab');
     await p.getByRole('button', { name: /Save/ }).first().click(); await settle();
-    await see('corrected copy is invoice 2');
+    await see('Saved. Invoice 1 is updated (₹130.00)');
   });
   await signOut();
   await step('E2E_16', 'Activity Log shows Ravi as Done by on the Sales login', async () => {

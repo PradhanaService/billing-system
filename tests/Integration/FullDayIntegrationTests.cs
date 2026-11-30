@@ -71,7 +71,7 @@ public class FullDayIntegrationTests : IDisposable
             InDate = Day, InTime = "11:30 AM", OutDate = Day, OutTime = "11:55 AM" });
         var c2 = await S.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = shop.Kumar, VehicleId = shop.A3, Rate = 120, PaymentMode = InvoicePaymentMode.Credit,
             InDate = Day, InTime = "02:10 PM", OutDate = Day, OutTime = "02:35 PM" });
-        var c3 = await S.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = shop.Kumar, VehicleId = shop.A2, Rate = 129.68m, PaymentMode = InvoicePaymentMode.Credit });
+        var c3 = await S.Invoices.CreateAsync(new InvoiceForm { InDate = Day, InTime = "04:00 PM", OutDate = Day, OutTime = "04:30 PM", SalesPersonId = shop.Kumar, VehicleId = shop.A2, Rate = 129.68m, PaymentMode = InvoicePaymentMode.Credit });
         Assert.All(new[] { cash, c1, c2, c3 }, r => Assert.True(r.Ok, r.Error));
         Assert.Equal("5", await S.Invoices.PeekNextNumberAsync());
 
@@ -82,20 +82,19 @@ public class FullDayIntegrationTests : IDisposable
         var morning = await S.InvoiceSearch.SearchAsync(new InvoiceFilter(Day, Day, TimeFrom: new TimeOnly(9, 0), TimeTo: new TimeOnly(12, 0)));
         Assert.Equal([cash.Value, c1.Value], morning.Select(r => r.Id).OrderBy(x => x));
 
-        // ---- Edit: invoice 3 (A3) had the wrong rate (120 -> 125). Cancel + corrected copy, number 5 ----
+        // ---- Edit: invoice 3 (A3) had the wrong rate (120 -> 125). Saved on the same invoice, still number 3 ----
         var old = (await S.Invoices.GetAsync(c2.Value))!;
         var edit = await S.Invoices.ReviseAsync(c2.Value, new InvoiceRevision { EditedBySalesPersonId = shop.Ravi, CapacityLitres = old.CapacityLitres, Rate = 125,
             InDate = Day, InTime = "02:10 PM", OutDate = Day, OutTime = "02:35 PM", Version = old.Version });
         Assert.True(edit.Ok, edit.Error);
         var copy = (await S.Invoices.GetAsync(edit.Value))!;
-        Assert.Equal(("5", 12500L, "3"), (copy.DisplayNo, copy.AmountPaise, copy.ReplacesNo));
-        Assert.Equal("5", (await S.Invoices.GetAsync(c2.Value))!.ReplacedByNo);
-        Assert.Equal(InvoiceStatus.Cancelled, (await S.Invoices.GetAsync(c2.Value))!.Status);
+        Assert.Equal((c2.Value, "3", 12500L, InvoiceStatus.Posted), (copy.Id, copy.DisplayNo, copy.AmountPaise, copy.Status));
+        Assert.Equal("5", await S.Invoices.PeekNextNumberAsync());             // no number used up by the edit
 
-        // ---- Receipt: Kaveri pays invoice 2 and the corrected 5 (not invoice 4), by UPI, no reference ----
+        // ---- Receipt: Kaveri pays invoice 2 and the edited 3 (not invoice 4), by UPI, no reference ----
         var pending = await S.Receipts.PendingInvoicesAsync(PartyType.Supplier, shop.Kaveri);
-        Assert.Equal(["5", "4", "2"], pending.Select(p => p.DisplayNo));     // newest first; cancelled 3 is not pending
-        var chosen = pending.Where(p => p.DisplayNo is "2" or "5").ToList();
+        Assert.Equal(["4", "3", "2"], pending.Select(p => p.DisplayNo));     // newest first
+        var chosen = pending.Where(p => p.DisplayNo is "2" or "3").ToList();
         var receipt = await S.Receipts.CreateAsync(new ReceiptForm { PartyType = PartyType.Supplier, PartyId = shop.Kaveri, Mode = PaymentMode.Upi,
             Amount = Money.ToRupees(chosen.Sum(p => p.DuePaise)), InvoiceIds = chosen.Select(p => p.Id).ToList() });
         Assert.True(receipt.Ok, receipt.Error);
@@ -103,7 +102,7 @@ public class FullDayIntegrationTests : IDisposable
         Assert.Equal(PayState.Paid, PayStates.For(await InvoiceRowAsync(edit.Value)));
         Assert.Equal(PayState.NotPaid, PayStates.For(await InvoiceRowAsync(c3.Value)));
         var history = await S.Receipts.HistoryAsync(new ReceiptFilter(Day, Day));
-        Assert.Equal(["2", "5"], history.Single().InvoicesPaid.OrderBy(x => x));
+        Assert.Equal(["2", "3"], history.Single().InvoicesPaid.OrderBy(x => x));
 
         // ---- Payment: diesel for A2 from the cash drawer, no reference ----
         var pay = await S.Payments.CreateAsync(new PaymentForm { AccountId = 10, Amount = 50, Mode = PaymentMode.Cash, VehicleId = shop.A2, PayTo = "Murugan Fuels" });
@@ -122,7 +121,7 @@ public class FullDayIntegrationTests : IDisposable
 
         // ---- Vehicle Trip Report: equals the ledger, all three shapes ----
         var all = await S.TripReports.BuildAsync(new ReportFilter(Day, Day));
-        Assert.Equal((4, 53436L), (all.Trips, all.BillPaise));                 // 150 + 129.68 + 125 + 129.68, cancelled 120 left out
+        Assert.Equal((4, 53436L), (all.Trips, all.BillPaise));                 // 150 + 129.68 + 125 (edited from 120) + 129.68
         Assert.Equal(15000 + 25468, all.ReceivedPaise);
         using (var h = Ctx())
         {
@@ -141,13 +140,13 @@ public class FullDayIntegrationTests : IDisposable
         var dash = await S.Dashboard.GetAsync();
         Assert.Equal((53436L, 53436L, 25468L, 5000L), (dash.MonthSalesPaise, dash.TodaySalesPaise, dash.TodayReceiptsPaise, dash.TodayPaymentsPaise));
         Assert.Equal(3, dash.RecentInvoices.Count);
-        Assert.Equal("5", dash.RecentInvoices[0].DisplayNo);
+        Assert.Equal("4", dash.RecentInvoices[0].DisplayNo);
 
         // ---- Day close: drawer has ₹100 (150 cash sale - 50 diesel) ----
         var dayView = await S.DaySales.GetDayAsync(Day);
         Assert.Equal(10000, dayView.Cash.ClosingPaise);
         Assert.True((await S.DaySales.CloseDayAsync(Day, 100m, null, dayView.Version)).Ok);
-        Assert.False((await S.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = shop.Ravi, VehicleId = shop.A1, Rate = 150 })).Ok);   // day is locked
+        Assert.False((await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = shop.Ravi, VehicleId = shop.A1, Rate = 150 })).Ok);   // day is locked
 
         // ---- Activity Log: who did it ----
         _me.User = _db.AddUser(UserRole.Admin, "admin2");
@@ -161,8 +160,8 @@ public class FullDayIntegrationTests : IDisposable
     public async Task INT_02_Cancelling_A_Receipt_Reopens_Exactly_Its_Invoices_And_The_Report_Follows()
     {
         var shop = await OpenShopAsync();
-        var first = (await S.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = shop.Ravi, VehicleId = shop.A3, Rate = 120 })).Value;
-        var second = (await S.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = shop.Ravi, VehicleId = shop.A3, Rate = 120 })).Value;
+        var first = (await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = shop.Ravi, VehicleId = shop.A3, Rate = 120 })).Value;
+        var second = (await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = shop.Ravi, VehicleId = shop.A3, Rate = 120 })).Value;
         var receipt = (await S.Receipts.CreateAsync(new ReceiptForm { PartyType = PartyType.Supplier, PartyId = shop.Kaveri, Amount = 120, InvoiceIds = [second] })).Value;
         Assert.Equal(12000, (await S.TripReports.BuildAsync(new ReportFilter(Day, Day))).ReceivedPaise);
 
@@ -182,12 +181,12 @@ public class FullDayIntegrationTests : IDisposable
     public async Task INT_03_Editing_A_Part_Paid_Invoice_Moves_The_Payment_To_The_Corrected_Copy()
     {
         var shop = await OpenShopAsync();
-        var inv = (await S.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = shop.Ravi, VehicleId = shop.A1, Rate = 150 })).Value;
+        var inv = (await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = shop.Ravi, VehicleId = shop.A1, Rate = 150 })).Value;
         await S.Receipts.CreateAsync(new ReceiptForm { PartyType = PartyType.Supplier, PartyId = shop.Sangeetha, Amount = 100 });   // part pays, oldest first
         Assert.Equal(PayState.PartPaid, PayStates.For(await InvoiceRowAsync(inv)));
 
         var old = (await S.Invoices.GetAsync(inv))!;
-        var copyId = (await S.Invoices.ReviseAsync(inv, new InvoiceRevision { EditedBySalesPersonId = shop.Kumar, CapacityLitres = 15000, Rate = 160, Version = old.Version })).Value;
+        var copyId = (await S.Invoices.ReviseAsync(inv, new InvoiceRevision { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM",  EditedBySalesPersonId = shop.Kumar, CapacityLitres = 15000, Rate = 160, Version = old.Version })).Value;
 
         Assert.Equal(PayState.PartPaid, PayStates.For(await InvoiceRowAsync(copyId)));
         var report = await S.TripReports.BuildAsync(new ReportFilter(Day, Day));
@@ -219,9 +218,9 @@ public class FullDayIntegrationTests : IDisposable
     {
         var shop = await OpenShopAsync();
         // Three Sangeetha trips on Meter 1: start typed once, then only End readings.
-        var t1 = (await S.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = shop.Ravi, VehicleId = shop.A1, Rate = 150, Meter1Start = 100m, Meter1End = 110m })).Value;
-        var t2 = (await S.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = shop.Ravi, VehicleId = shop.A1, Rate = 150, Meter1End = 121m })).Value;
-        Assert.False((await S.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = shop.Ravi, VehicleId = shop.A1, Rate = 150, Meter1Start = 125m, Meter1End = 130m })).Ok);   // Start is locked
+        var t1 = (await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = shop.Ravi, VehicleId = shop.A1, Rate = 150, Meter1Start = 100m, Meter1End = 110m })).Value;
+        var t2 = (await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = shop.Ravi, VehicleId = shop.A1, Rate = 150, Meter1End = 121m })).Value;
+        Assert.False((await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = shop.Ravi, VehicleId = shop.A1, Rate = 150, Meter1Start = 125m, Meter1End = 130m })).Ok);   // Start is locked
 
         // Sangeetha owes ₹300, pays ₹500: ₹200 stays as advance.
         var receipt = await S.Receipts.CreateAsync(new ReceiptForm { PartyId = shop.Sangeetha, Amount = 500, Mode = PaymentMode.Upi, InvoiceIds = [t1, t2] });
@@ -229,16 +228,16 @@ public class FullDayIntegrationTests : IDisposable
         Assert.Equal(20000, await S.Receipts.AdvanceAvailableAsync(PartyType.Supplier, shop.Sangeetha));
 
         // The next trip (End only) is paid from the advance; its Start follows invoice 2.
-        var t3 = (await S.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = shop.Kumar, VehicleId = shop.A1, Rate = 150, Meter1End = 128m })).Value;
+        var t3 = (await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = shop.Kumar, VehicleId = shop.A1, Rate = 150, Meter1End = 128m })).Value;
         Assert.Equal(PayState.Paid, PayStates.For(await InvoiceRowAsync(t3)));
         Assert.Equal(5000, await S.Receipts.AdvanceAvailableAsync(PartyType.Supplier, shop.Sangeetha));
 
         // Invoice 2's End was misread (121 -> 120.5): corrected on the same invoice; invoice 3's Start follows.
         var two = (await S.Invoices.GetAsync(t2))!;
-        var edit = await S.Invoices.EditAsync(t2, new InvoiceRevision { EditedBySalesPersonId = shop.Kumar, CapacityLitres = two.CapacityLitres, Rate = 150,
+        var edit = await S.Invoices.EditAsync(t2, new InvoiceRevision { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM",  EditedBySalesPersonId = shop.Kumar, CapacityLitres = two.CapacityLitres, Rate = 150,
             Version = two.Version, Meters = new MeterEdit { Meter1End = 120.5m, Reason = "Misread" } });
         Assert.True(edit.Ok, edit.Error);
-        Assert.False(edit.Value!.NewCopy);
+        Assert.Equal(t2, edit.Value!.InvoiceId);                               // same invoice
         Assert.Equal(1205L, (await S.Invoices.GetAsync(t3))!.Meters.Start1);
 
         // Payments by ledger.

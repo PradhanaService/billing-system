@@ -28,6 +28,8 @@ const results = [];
     await p.goto(BASE + '/invoices/new'); await settle();
     await p.fill('#vcode', code); await p.press('#vcode', 'Tab'); await settle();
     await p.locator('#createdby').selectOption({ label: 'Ravi' });
+    await p.fill('#intime', '09:00 AM'); await p.press('#intime', 'Tab');
+    await p.fill('#outtime', '09:30 AM'); await p.press('#outtime', 'Tab');
     if (start !== null) { await meter(1, 'start').fill(start); await meter(1, 'start').press('Tab'); }
     await meter(1, 'end').fill(end); await meter(1, 'end').press('Tab');
     await btn('Save').click(); await settle(); await see('saved for');
@@ -82,7 +84,7 @@ const results = [];
     await p.locator('#emeters input[aria-label="Meter 1 end"]').fill('131.0'); await p.locator('#emeters input[aria-label="Meter 1 end"]').press('Tab'); await settle();
     await p.fill('#emreason', 'Misread the dial');
     await btn('Save').click(); await settle();
-    await see('Meter readings of invoice 3 saved');
+    await see('Saved. Invoice 3 is updated');
     await p.goto(BASE + '/invoices/new'); await settle();
     if (await val(1, 'start') !== '131.0') throw new Error('new start ' + await val(1, 'start'));
   });

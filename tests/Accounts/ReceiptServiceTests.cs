@@ -13,7 +13,7 @@ public class ReceiptServiceTests : BillingFixture
 
     private async Task<long> CreditInvoiceAsync(long vehicle) =>
         (await Svc.Invoices.CreateAsync(new InvoiceForm
-        {
+        { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM",
             SalesPersonId = Seller,
             VehicleId = vehicle, Rate = vehicle == TripVehicle ? 150 : 129.68m,
         })).Value;
@@ -91,7 +91,7 @@ public class ReceiptServiceTests : BillingFixture
     [Fact]
     public async Task Cash_Invoices_Are_Not_Allocated_Again()
     {
-        await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash });
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash });
 
         Assert.Empty(await Rcp.PreviewAllocationAsync(PartyType.Supplier, Supplier, 10000));
     }
@@ -100,7 +100,7 @@ public class ReceiptServiceTests : BillingFixture
     public async Task Customer_Receipt_Pays_Customer_Invoices_Only()
     {
         await CreditInvoiceAsync(TripVehicle);   // supplier's invoice
-        await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, BillToType = PartyType.Customer, CustomerId = Customer });
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, BillToType = PartyType.Customer, CustomerId = Customer });
 
         var preview = await Rcp.PreviewAllocationAsync(PartyType.Customer, Customer, 100000);
 
@@ -170,7 +170,7 @@ public class ReceiptServiceTests : BillingFixture
     public async Task Ledger_Stays_Balanced_After_Many_Operations()
     {
         await CreditInvoiceAsync(TripVehicle);
-        await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash });
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, PaymentMode = InvoicePaymentMode.Cash });
         var r = (await Rcp.CreateAsync(Form(99.99m))).Value;
         Me.User = Db.AddUser(UserRole.Admin);
         await Rcp.CancelAsync(r, "test", 1);

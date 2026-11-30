@@ -74,9 +74,9 @@ public class PasswordManagementTests : BillingFixture
     public async Task FR_ADM_04_Done_By_Is_The_Sales_Person_Or_Admin_And_Can_Be_Filtered()
     {
         Me.User = Db.AddUser(UserRole.SalesPerson);
-        await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 });   // by Ravi
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150 });   // by Ravi
         Me.User = _admin;
-        await Svc.Invoices.CreateAsync(new InvoiceForm { VehicleId = TripVehicle, Rate = 150 });
+        await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = TripVehicle, Rate = 150 });
 
         var log = new ActivityLogService(Db, Me, Db.Clock);
         var day = new DateOnly(2026, 11, 5);

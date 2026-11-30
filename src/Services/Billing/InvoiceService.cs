@@ -68,9 +68,9 @@ public sealed class InvoiceRevision
     public MeterEdit? Meters { get; set; }
 }
 
-// What an edit did: the invoice that now stands (same one, or the corrected copy) and the other
-// invoices whose meter readings followed.
-public sealed record EditOutcome(long InvoiceId, bool NewCopy, IReadOnlyList<MeterChange> MeterChanges);
+// What an edit did: the edited invoice (always the same one, same number) and the other invoices
+// whose meter readings followed.
+public sealed record EditOutcome(long InvoiceId, IReadOnlyList<MeterChange> MeterChanges);
 
 // Everything the view screen and the PDF need.
 // The Start reading a new invoice gets for one meter, and the invoice it comes from.
@@ -148,7 +148,7 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
             if (string.IsNullOrWhiteSpace(form.RateReason)) return Result<long>.Fail("Give a reason for changing the rate.");
         }
 
-        var times = TripDetails.Times(form.InDate, form.InTime, form.OutDate, form.OutTime);
+        var times = TripDetails.RequiredTimes(form.InDate, form.InTime, form.OutDate, form.OutTime);
         if (!times.Ok) return Result<long>.Fail(times.Error!);
         var meters = await ChainedMetersAsync(db, form, me);
         if (!meters.Ok) return Result<long>.Fail(meters.Error!);
@@ -283,20 +283,20 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
     // the old invoice is cancelled with a reversal and a corrected copy is posted with a new number.
     // Receipts set against the old invoice move to the copy. Everything happens in one transaction.
     // Returns the id of the corrected invoice.
-    // Money edit (rate, capacity, times): cancel + corrected copy. Kept for callers that only need the id.
+    // Same as EditAsync, for callers that only need the invoice id.
     public async Task<Result<long>> ReviseAsync(long id, InvoiceRevision r)
     {
         var outcome = await EditAsync(id, r);
         return outcome.Ok ? Result<long>.Success(outcome.Value!.InvoiceId) : Result<long>.Fail(outcome.Error!);
     }
 
-    // Invoice Display > Edit. Changing only meter readings corrects the same invoice (no money changes);
-    // changing capacity, rate or times issues a corrected copy (with any new meter readings on it).
+    // Invoice Display > Edit: capacity, rate, In/Out time and meter End readings, saved on the SAME invoice
+    // (client request, Nov 2026). Money changes reverse the old posting and post the corrected one.
     public async Task<Result<EditOutcome>> EditAsync(long id, InvoiceRevision r)
     {
         var me = await currentUser.RequireAsync(Permission.InvoiceCancel);
         if (FormValidator.FirstError(r) is { } error) return Result<EditOutcome>.Fail(error);
-        var times = TripDetails.Times(r.InDate, r.InTime, r.OutDate, r.OutTime);
+        var times = TripDetails.RequiredTimes(r.InDate, r.InTime, r.OutDate, r.OutTime);
         if (!times.Ok) return Result<EditOutcome>.Fail(times.Error!);
 
         await using var db = await dbFactory.CreateDbContextAsync();
@@ -329,83 +329,57 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
             old.Version++;
             await db.SaveChangesAsync();
             await tx.CommitAsync();
-            return Result<EditOutcome>.Success(new(old.Id, false, onlyMeters.Value.Others));
+            return Result<EditOutcome>.Success(new(old.Id, onlyMeters.Value.Others));
         }
 
         var amount = InvoiceMath.Amount(old.Trips, ratePaise);
         if (old.PaymentMode == InvoicePaymentMode.Credit && old.AllocatedPaise > amount)
             return Result<EditOutcome>.Fail($"₹{Money.Format(old.AllocatedPaise)} has already been received against {old.DisplayNo}; the new amount cannot be lower than that.");
 
+        // Client request (Nov 2026): the edit is saved on the SAME invoice (same number). The ledger stays
+        // permanent: the old posting is reversed and the corrected one is posted as a journal entry
+        // (JV-n, so no invoice number is used up), both quoting the invoice's own date.
         var vehicle = await db.Vehicles.IgnoreQueryFilters().SingleAsync(v => v.Id == old.VehicleId);
-        var reason = $"Edited by {editor}: corrected copy issued";
-        Voucher reversal, voucher;
+        var reason = $"Invoice {old.DisplayNo} edited by {editor}";
+        var before = new { old.DisplayNo, old.CapacityLitres, old.RatePaise, old.AmountPaise, InTime = Show(Utc(old.InTimeUtc)), OutTime = Show(Utc(old.OutTimeUtc)) };
+        Voucher corrected;
         try
         {
-            reversal = await poster.ReverseAsync(db, old.VoucherId, reason, me);
-            voucher = await PostSaleAsync(db, vehicle, old.BillToType, old.CustomerId, old.PaymentMode, old.Trips, amount,
-                $"Corrected copy of {old.DisplayNo}", me);
+            await poster.ReverseAsync(db, old.VoucherId, reason, me);
+            corrected = await PostSaleAsync(db, vehicle, old.BillToType, old.CustomerId, old.PaymentMode, old.Trips, amount,
+                $"Invoice {old.DisplayNo} corrected (edited by {editor})", me, VoucherType.Journal, old.InvoiceDate);
         }
         catch (BusinessRuleException ex)
         {
             return Result<EditOutcome>.Fail(ex.Message);
         }
 
-        var copy = new Invoice
-        {
-            InvoiceNo = voucher.Number,
-            DisplayNo = voucher.DisplayNo,
-            InvoiceDate = voucher.VoucherDate,
-            VehicleId = old.VehicleId,
-            SupplierId = old.SupplierId,
-            BillToType = old.BillToType,
-            CustomerId = old.CustomerId,
-            PaymentMode = old.PaymentMode,
-            Material = old.Material,
-            Trips = old.Trips,
-            VolumeTenths = old.VolumeTenths,
-            BillingBasis = BillingBasis.Trip,
-            RatePaise = ratePaise,
-            RateSource = ratePaise == vehicle.RatePaise ? RateSource.Master : RateSource.Overridden,
-            AmountPaise = amount,
-            AllocatedPaise = old.PaymentMode == InvoicePaymentMode.Cash ? amount : old.AllocatedPaise,
-            Narration = voucher.Narration,
-            VoucherId = voucher.Id,
-            SalesPersonId = old.SalesPersonId,           // "Created by" stays the person who made the invoice
-            CreatedByUserId = me.Id,
-            CreatedAtUtc = Now,
-            Version = 1,
-            CapacityLitres = r.CapacityLitres,
-            InTimeUtc = inUtc,
-            OutTimeUtc = outUtc,
-            Meter1StartTenths = old.Meter1StartTenths, Meter1EndTenths = old.Meter1EndTenths,
-            Meter2StartTenths = old.Meter2StartTenths, Meter2EndTenths = old.Meter2EndTenths,
-            Meter3StartTenths = old.Meter3StartTenths, Meter3EndTenths = old.Meter3EndTenths,
-            ReplacesInvoiceId = old.Id,
-        };
-        copy.Status = copy.PaymentMode == InvoicePaymentMode.Cash || copy.AllocatedPaise >= amount ? InvoiceStatus.Paid
-            : copy.AllocatedPaise > 0 ? InvoiceStatus.PartPaid : InvoiceStatus.Posted;
-        db.Invoices.Add(copy);
-        await db.SaveChangesAsync();
-
-        // Receipts that paid the old invoice now pay the corrected copy.
-        foreach (var a in await db.ReceiptAllocations.Where(a => a.InvoiceId == old.Id && a.IsActive).ToListAsync())
-            a.InvoiceId = copy.Id;
-        // A higher amount on the copy is paid from the party's advance where there is one.
-        await WaterBilling.Services.Accounts.Advances.ApplyToAsync(db, copy);
-
-        var before = new { old.DisplayNo, old.CapacityLitres, old.RatePaise, old.AmountPaise, InTime = Show(Utc(old.InTimeUtc)), OutTime = Show(Utc(old.OutTimeUtc)) };
-        old.AllocatedPaise = 0;
-        old.Status = InvoiceStatus.Cancelled;
-        old.ReversalVoucherId = reversal.Id;
-        old.CancelReason = reason;
-        old.CancelledByUserId = me.Id;
-        old.CancelledAtUtc = Now;
-        old.ReplacedByInvoiceId = copy.Id;
+        old.RatePaise = ratePaise;
+        old.RateSource = ratePaise == vehicle.RatePaise ? RateSource.Master : RateSource.Overridden;
+        old.AmountPaise = amount;
+        old.CapacityLitres = r.CapacityLitres;
+        old.InTimeUtc = inUtc;
+        old.OutTimeUtc = outUtc;
+        old.VoucherId = corrected.Id;
+        if (old.PaymentMode == InvoicePaymentMode.Cash) old.AllocatedPaise = amount;
+        old.Status = old.PaymentMode == InvoicePaymentMode.Cash || old.AllocatedPaise >= amount ? InvoiceStatus.Paid
+            : old.AllocatedPaise > 0 ? InvoiceStatus.PartPaid : InvoiceStatus.Posted;
+        // A higher amount is paid from the party's advance when the advance covers all of it.
+        await WaterBilling.Services.Accounts.Advances.ApplyToAsync(db, old);
         old.Version++;
 
-        ActivityLogger.Add(db, Now, me, ActivityCategory.Billing, "INVOICE_EDITED", nameof(Invoice), copy.Id, before,
-            new { copy.DisplayNo, copy.CapacityLitres, copy.RatePaise, copy.AmountPaise, InTime = Show(inUtc), OutTime = Show(outUtc), EditedBy = editor },
+        ActivityLogger.Add(db, Now, me, ActivityCategory.Billing, "INVOICE_EDITED", nameof(Invoice), old.Id, before,
+            new { old.DisplayNo, old.CapacityLitres, old.RatePaise, old.AmountPaise, InTime = Show(inUtc), OutTime = Show(outUtc), Posting = corrected.DisplayNo, EditedBy = editor },
             reason, doneBy: editor);
+
+        // New meter readings, on the same invoice.
+        IReadOnlyList<MeterChange> meterChanges = [];
+        if (r.Meters is not null)
+        {
+            var applied = await MeterReadingService.ApplyAsync(db, old, r.Meters, me, editor, Now);
+            if (!applied.Ok) return Result<EditOutcome>.Fail(applied.Error!);   // nothing is kept: the transaction is not committed
+            meterChanges = applied.Value!.Others;
+        }
         try
         {
             await db.SaveChangesAsync();
@@ -414,18 +388,8 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         {
             return Result<EditOutcome>.Fail(Messages.ChangedBySomeoneElse);
         }
-
-        // New meter readings go on the corrected copy, which stands where the original stood.
-        IReadOnlyList<MeterChange> meterChanges = [];
-        if (r.Meters is not null)
-        {
-            var applied = await MeterReadingService.ApplyAsync(db, copy, r.Meters, me, editor, Now);
-            if (!applied.Ok) return Result<EditOutcome>.Fail(applied.Error!);   // nothing is kept: the transaction is not committed
-            meterChanges = applied.Value!.Others;
-            await db.SaveChangesAsync();
-        }
         await tx.CommitAsync();
-        return Result<EditOutcome>.Success(new(copy.Id, true, meterChanges));
+        return Result<EditOutcome>.Success(new(old.Id, meterChanges));
     }
 
     private static string? Show(DateTime? utc) => utc is { } t ? IndianTime.FormatDateTime(t) : null;
@@ -500,7 +464,7 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
     }
 
     // The readings a new invoice gets (meter rules in MeterReadingService.cs): a meter with no End
-    // reading was not used; a used meter starts at its last End reading (typed only on its first trip,
+    // reading, or with its End equal to its Start (the screen pre-fills the End with the last End), was not used; a used meter starts at its last End reading (typed only on its first trip,
     // or by the Admin for a replaced meter, with a reason).
     private static async Task<Result<MeterReadings>> ChainedMetersAsync(AppDbContext db, InvoiceForm form, UserInfo me)
     {
@@ -531,6 +495,7 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
             else return Result<MeterReadings>.Fail($"Meter {m}: type the start reading. This is the meter's first trip.");
 
             if (end.Value < s) return Result<MeterReadings>.Fail($"Meter {m}: the end reading cannot be lower than the start reading ({Volume.Format(s)}).");
+            if (end.Value == s) continue;                                     // End left at the Start (pre-filled): meter not used
             values[m * 2 - 1] = s;
             values[m * 2] = end.Value;
         }
@@ -588,7 +553,8 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
     // (the cash comes in at once, through the party, so the trip shows on the party statement and nets to zero).
     // Used by a new invoice and by the corrected copy an edit makes. Throws BusinessRuleException.
     private async Task<Voucher> PostSaleAsync(AppDbContext db, Vehicle vehicle, PartyType billToType, long? customerId,
-        InvoicePaymentMode mode, int trips, long amount, string? narration, UserInfo me)
+        InvoicePaymentMode mode, int trips, long amount, string? narration, UserInfo me,
+        VoucherType type = VoucherType.Sales, DateOnly? valueDate = null)
     {
         long? supplierTag = billToType == PartyType.Supplier ? vehicle.SupplierId : null;
         var partyAccount = SystemAccounts.ForParty(billToType);
@@ -605,7 +571,7 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         }
         var voucher = new Voucher
         {
-            Type = VoucherType.Sales,
+            Type = type,
             PartyType = billToType,
             SupplierId = supplierTag,
             CustomerId = customerId,
@@ -614,7 +580,7 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
             AmountPaise = amount,
             Narration = narration,
         };
-        return await poster.PostAsync(db, voucher, lines, me);
+        return await poster.PostAsync(db, voucher, lines, me, valueDate: valueDate);
     }
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;

@@ -35,7 +35,10 @@ public class LedgerPoster(TimeProvider clock, BusinessCalendar calendar)
     // Fills in number, dates and lines on the voucher and adds it to the context.
     // The caller must already be inside a transaction.
     // onDate: post on an earlier, still open business day (used only by day closing).
-    public async Task<Voucher> PostAsync(AppDbContext db, Voucher voucher, IReadOnlyList<LineDraft> lines, UserInfo user, DateOnly? onDate = null)
+    // valueDate: the business day the entry belongs to, when it corrects an earlier one (FR-LED-10: a
+    // correction is entered on the open day and quotes the original value date). Default: the posting day.
+    public async Task<Voucher> PostAsync(AppDbContext db, Voucher voucher, IReadOnlyList<LineDraft> lines, UserInfo user, DateOnly? onDate = null,
+        DateOnly? valueDate = null)
     {
         RequireTransaction(db);
         CheckBalanced(lines);
@@ -43,13 +46,14 @@ public class LedgerPoster(TimeProvider clock, BusinessCalendar calendar)
         var date = onDate ?? calendar.Today();
         if (date > calendar.Today()) throw new BusinessRuleException("Cannot post to a future business day.");
         var today = await BusinessDays.RequireOpenAsync(db, date);
+        if (valueDate > today) throw new BusinessRuleException("The value date cannot be after the posting day.");
         voucher.VoucherDate = today;
-        voucher.ValueDate = today;
+        voucher.ValueDate = valueDate ?? today;
         await AssignNumberAsync(db, voucher);
         voucher.CreatedByUserId = user.Id;
         voucher.CreatedAtUtc = clock.GetUtcNow().UtcDateTime;
 
-        await AddLinesAsync(db, voucher, lines.Select(l => (l, (long?)null)).ToList(), today, today, user);
+        await AddLinesAsync(db, voucher, lines.Select(l => (l, (long?)null)).ToList(), today, voucher.ValueDate, user);
         db.Vouchers.Add(voucher);
         await db.SaveChangesAsync();   // inside the caller's transaction: nothing is final until it commits
         return voucher;

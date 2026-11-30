@@ -45,7 +45,7 @@ public class SalesInvoiceUiTests : UiTest
         page.Find("#intime").Change("11:05 AM");
         page.Find("#outtime").Change("11:15 AM");
 
-        page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+        FillTimes(page); page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
 
         page.WaitForAssertion(() => Assert.Contains("saved for ₹129.68", page.Markup));
         using var db = Db.NewContext();
@@ -65,7 +65,7 @@ public class SalesInvoiceUiTests : UiTest
         page.Find("#vcode").Change("A2");
         page.Find("input[aria-label='Meter 1 start']").Change("28451.2");
         page.Find("input[aria-label='Meter 1 end']").Change("28463.2");
-        page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+        FillTimes(page); page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
         page.WaitForAssertion(() => Assert.Contains("saved", page.Markup));
 
         // The next invoice: Meter 1 starts at 28463.2 by itself; meters 2 and 3 stay empty.
@@ -75,14 +75,14 @@ public class SalesInvoiceUiTests : UiTest
 
         // A trip that does not use meter 1 still saves (its carried-on start is not sent alone).
         page.Find("#vcode").Change("A2");
-        page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+        FillTimes(page); page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
         page.WaitForAssertion(() => Assert.Contains("Invoice 2 saved", page.Markup));
         Assert.Equal("28463.2", page.Find("input[aria-label='Meter 1 start']").GetAttribute("value"));
 
         // Using it again: type only the end reading.
         page.Find("#vcode").Change("A2");
         page.Find("input[aria-label='Meter 1 end']").Change("28475.0");
-        page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+        FillTimes(page); page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
         page.WaitForAssertion(() => Assert.Contains("Invoice 3 saved", page.Markup));
         using var db = Db.NewContext();
         var third = db.Invoices.Single(i => i.DisplayNo == "3");
@@ -96,7 +96,7 @@ public class SalesInvoiceUiTests : UiTest
         await SupplierWithVehicleAsync();
         var ravi = Db.AddSalesPerson("Ravi");
         foreach (var (st, en) in new[] { (100.0m, 110.0m), (110.0m, 125.5m) })
-            Assert.True((await S.Invoices.CreateAsync(new InvoiceForm { VehicleId = Db.NewContext().Vehicles.Single().Id, Rate = 129.68m, SalesPersonId = ravi,
+            Assert.True((await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = Db.NewContext().Vehicles.Single().Id, Rate = 129.68m, SalesPersonId = ravi,
                                                                        Meter1Start = st, Meter1End = en })).Ok);
         var page = RenderComponent<SalesInvoice>();
         page.FindAll("button").First(b => b.TextContent.Contains("Previous")).Click();   // invoice 2
@@ -126,8 +126,8 @@ public class SalesInvoiceUiTests : UiTest
         await SupplierWithVehicleAsync();
         var ravi = Db.AddSalesPerson("Ravi");
         var vehicle = Db.NewContext().Vehicles.Single().Id;
-        await S.Invoices.CreateAsync(new InvoiceForm { VehicleId = vehicle, Rate = 129.68m, SalesPersonId = ravi, Meter1Start = 100m, Meter1End = 110m });
-        await S.Invoices.CreateAsync(new InvoiceForm { VehicleId = vehicle, Rate = 129.68m, SalesPersonId = ravi, Meter1Start = 110m, Meter1End = 120m });
+        await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = vehicle, Rate = 129.68m, SalesPersonId = ravi, Meter1Start = 100m, Meter1End = 110m });
+        await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = vehicle, Rate = 129.68m, SalesPersonId = ravi, Meter1Start = 110m, Meter1End = 120m });
         var page = RenderComponent<SalesInvoice>();
         page.FindAll("button").First(b => b.TextContent.Contains("Previous")).Click();
         page.FindAll("button").First(b => b.TextContent.Contains("Previous")).Click();
@@ -168,7 +168,7 @@ public class SalesInvoiceUiTests : UiTest
         var (supplier, _) = await SupplierWithVehicleAsync();
         var page = RenderComponent<SalesInvoice>();
         page.Find("#vcode").Change("A2");
-        page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+        FillTimes(page); page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
         page.WaitForAssertion(() => Assert.Contains("saved", page.Markup));
 
         page.FindAll("button").First(b => b.TextContent.Contains("Previous")).Click();
@@ -186,7 +186,7 @@ public class SalesInvoiceUiTests : UiTest
     public async Task SI_13_Previous_Shows_The_Last_Invoice_Read_Only_With_View_And_Edit()
     {
         await SupplierWithVehicleAsync();
-        var id = (await S.Invoices.CreateAsync(new() { VehicleId = Db.NewContext().Vehicles.Single().Id, Rate = 129.68m })).Value;
+        var id = (await S.Invoices.CreateAsync(new() { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = Db.NewContext().Vehicles.Single().Id, Rate = 129.68m })).Value;
         var no = (await S.Invoices.GetAsync(id))!.DisplayNo;
         var page = RenderComponent<SalesInvoice>();
 
@@ -204,8 +204,8 @@ public class SalesInvoiceUiTests : UiTest
     {
         await SupplierWithVehicleAsync();
         var vehicle = Db.NewContext().Vehicles.Single().Id;
-        var first = (await S.Invoices.CreateAsync(new() { VehicleId = vehicle, Rate = 129.68m })).Value;
-        await S.Invoices.CreateAsync(new() { VehicleId = vehicle, Rate = 129.68m });
+        var first = (await S.Invoices.CreateAsync(new() { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = vehicle, Rate = 129.68m })).Value;
+        await S.Invoices.CreateAsync(new() { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = vehicle, Rate = 129.68m });
         var no = (await S.Invoices.GetAsync(first))!.DisplayNo;
         var page = RenderComponent<SalesInvoice>();
 
@@ -239,7 +239,7 @@ public class SalesInvoiceUiTests : UiTest
         page.Find("#vcode").Change("A2");
         page.Find("input[aria-label='Meter 1 start']").Change("100.0");
         page.Find("input[aria-label='Meter 1 end']").Change("110.0");
-        page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+        FillTimes(page); page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
         page.WaitForAssertion(() => Assert.Contains("Invoice 1 saved", page.Markup));
 
         page.WaitForAssertion(() => Assert.True(page.Find("input[aria-label='Meter 1 start']").HasAttribute("readonly")));
@@ -253,10 +253,82 @@ public class SalesInvoiceUiTests : UiTest
         page.Find("input[aria-label='Meter 1 start']").Change("0.0");
         page.Find("input[aria-label='Meter 1 end']").Change("5.0");
         page.Find("#newreplacedwhy").Change("Meter 1 replaced");
-        page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+        FillTimes(page); page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
         page.WaitForAssertion(() => Assert.Contains("Invoice 2 saved", page.Markup));
         using var db = Db.NewContext();
         Assert.Equal((0L, 50L), (db.Invoices.Single(i => i.DisplayNo == "2").Meter1StartTenths!.Value, db.Invoices.Single(i => i.DisplayNo == "2").Meter1EndTenths!.Value));
         Assert.Contains(db.ActivityLogs, l => l.Action == "INVOICE_METER_REPLACED" && l.Reason == "Meter 1 replaced");
+    }
+
+    [Fact]
+    public async Task SI_23_Rate_Can_Be_Changed_For_This_Trip_Only_With_A_Reason()
+    {
+        await SupplierWithVehicleAsync();                                   // Vehicle Master rate 129.68
+        var page = RenderComponent<SalesInvoice>();
+        page.Find("#vcode").Change("A2");
+        page.Find("#changerate").Click();
+        page.Find("#trate").Input("100");
+        Assert.Equal("100.00", page.Find("#rate").GetAttribute("value"));
+        Assert.Contains("Vehicle Master rate stays ₹129.68", page.Markup);
+
+        FillTimes(page); page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+        page.WaitForAssertion(() => Assert.Contains("reason", page.Find(".alert").TextContent));   // a reason is required
+
+        page.Find("#treason").Input("Festival discount");
+        page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+        page.WaitForAssertion(() => Assert.Contains("Invoice 1 saved for ₹100.00", page.Markup));
+
+        using var db = Db.NewContext();
+        Assert.Equal((10000L, RateSource.Overridden), (db.Invoices.Single().RatePaise, db.Invoices.Single().RateSource));
+        Assert.Equal(12968L, db.Vehicles.Single().RatePaise);            // the vehicle's rate for future trips is unchanged
+        Assert.Contains(db.ActivityLogs, l => l.Action == "INVOICE_RATE_OVERRIDDEN" && l.Reason == "Festival discount");
+        Assert.Empty(page.FindAll("#rateover"));                            // the next invoice starts without the one-trip rate
+        page.Find("#vcode").Change("A2");
+        Assert.Equal("129.68", page.Find("#rate").GetAttribute("value"));    // ...and from the vehicle rate again
+    }
+
+    [Fact]
+    public async Task SI_24_Save_Without_In_And_Out_Time_Is_Refused()
+    {
+        await SupplierWithVehicleAsync();
+        var page = RenderComponent<SalesInvoice>();
+        page.Find("#vcode").Change("A2");
+        page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+
+        page.WaitForAssertion(() => Assert.Contains("In Time is required", page.Markup));
+        Assert.Empty(Db.NewContext().Invoices);
+    }
+
+    [Fact]
+    public async Task SI_25_End_Readings_Start_At_The_Last_End_And_Unchanged_Meters_Are_Not_Counted()
+    {
+        await SupplierWithVehicleAsync();
+        var ravi = Db.AddSalesPerson("Ravi");
+        var vehicle = Db.NewContext().Vehicles.Single().Id;
+        await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "09:30 AM",
+            VehicleId = vehicle, Rate = 129.68m, SalesPersonId = ravi, Meter1Start = 28451.2m, Meter1End = 28463.2m, Meter2Start = 500m, Meter2End = 510m });
+        var page = RenderComponent<SalesInvoice>();
+
+        page.WaitForAssertion(() => Assert.Equal("28463.2", page.Find("input[aria-label='Meter 1 end']").GetAttribute("value")));
+        Assert.Equal("510.0", page.Find("input[aria-label='Meter 2 end']").GetAttribute("value"));
+        Assert.Equal("0.0", page.Find("input[aria-label='Meter 1 volume']").GetAttribute("value"));
+
+        page.Find("#vcode").Change("A2");
+        page.Find("input[aria-label='Meter 1 end']").Change("28470.5");   // only meter 1 used; meter 2 left as it was
+        FillTimes(page); page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+        page.WaitForAssertion(() => Assert.Contains("Invoice 2 saved", page.Markup));
+
+        using var db = Db.NewContext();
+        var second = db.Invoices.Single(i => i.DisplayNo == "2");
+        Assert.Equal((284632L, 284705L), (second.Meter1StartTenths!.Value, second.Meter1EndTenths!.Value));
+        Assert.Null(second.Meter2StartTenths);                               // meter 2 not counted on this trip
+        Assert.Equal(73L, second.VolumeTenths);
+    }
+
+    // In and Out Time are required (client, Nov 2026): fill them where a test does not set its own.
+    private static void FillTimes(IRenderedComponent<SalesInvoice> page)
+    {
+        if (string.IsNullOrEmpty(page.Find("#intime").GetAttribute("value"))) page.Find("#intime").Change("09:00 AM");
+        if (string.IsNullOrEmpty(page.Find("#outtime").GetAttribute("value"))) page.Find("#outtime").Change("11:59 PM");
     }
 }

@@ -13,7 +13,7 @@
    Amount = 1 trip x rate. Trip Timing: the date is picked from the calendar, the time is typed.
    Meter Readings (optional): start and end for Meter 1, 2 and 3; the volume is worked out.
    The toolbar moves through saved invoices (Previous / Next, or Search by number) and shows the one
-   chosen read-only on this screen, with View (full page and print) and Edit (corrected copy).
+   chosen read-only on this screen, with View (full page and print) and Edit (saved on the same invoice).
    Saving gives the next invoice number and posts the accounts entries in the same step.
    No payment is taken here (client change, Nov 2026): every invoice is saved as Not paid (on the
    supplier's account) and shows Paid only after a Receipt is recorded for it.
@@ -127,7 +127,17 @@
             <div class="field grow3"><label>Vehicle Name</label><input value="@VehicleName" readonly /><small>From Vehicle Master</small></div>
             <div class="field grow3"><label>Vehicle Supplier</label><input value="@SupplierName" readonly /><small>From Vehicle Master</small></div>
             <div class="field grow1"><label>Capacity (L)</label><input value="@CapacityText" readonly /><small>From Vehicle Master</small></div>
-            <div class="field grow1"><label>Rate (₹/Trip)</label><input value="@RateText" readonly /><small>From Vehicle Master</small></div>
+            <div class="field grow1">
+                <label>Rate (₹/Trip)</label><input id="rate" value="@RateText" readonly />
+                @if (_shown is null && _vehicle is not null && !_rateOverride && Can(Permission.InvoiceOverrideRate))
+                {
+                    <button type="button" class="link-button small" id="changerate" @onclick="StartRateOverride">Change rate for this trip</button>
+                }
+                else
+                {
+                    <small>@(_rateOverride ? "Changed for this trip only" : "From Vehicle Master")</small>
+                }
+            </div>
             <div class="amount-box">
                 <span class="amount-title"><span class="amount-coin"><Icon Name="rupee" Size="16" /></span> Amount (₹)</span>
                 <input aria-label="Amount" value="@AmountText" readonly />
@@ -135,6 +145,29 @@
         </div>
     </div>
 </section>
+
+@if (_shown is null && _vehicle is not null && _rateOverride)
+{
+    @* A different rate for this one trip (client request, Nov 2026). Vehicle Master keeps its rate for
+       future trips. A reason is required and the change is recorded (INVOICE_RATE_OVERRIDDEN). *@
+    <section class="si-block" id="rateover">
+        <h2><Icon Name="edit" Size="20" Duotone="true" /> Rate for this trip only</h2>
+        <div class="si-body">
+            <div class="form-grid">
+                <div class="field">
+                    <label for="trate">Rate for this trip (₹) <span class="req">*</span></label>
+                    <input id="trate" type="number" min="0" step="0.01" @bind="_form.Rate" @bind:event="oninput" />
+                    <small>Vehicle Master rate stays ₹@Money.Format(_vehicle.RatePaise) for future trips.</small>
+                </div>
+                <div class="field grow">
+                    <label for="treason">Reason <span class="req">*</span></label>
+                    <input id="treason" @bind="_form.RateReason" @bind:event="oninput" maxlength="200" placeholder="e.g. Festival discount agreed with the supplier" />
+                </div>
+            </div>
+            <div class="form-actions"><button type="button" class="btn" @onclick="CancelRateOverride">Use the Vehicle Master rate</button></div>
+        </div>
+    </section>
+}
 
 @* ---------- Item Details ---------- *@
 <section class="si-block">
@@ -167,16 +200,16 @@
             else
             {
                 <div class="time-row">
-                    <Icon Name="clock" Size="18" /><label for="indate">In Time</label>
+                    <Icon Name="clock" Size="18" /><label for="indate">In Time <span class="req">*</span></label>
                     <input id="indate" type="date" aria-label="In Time date" @bind="_form.InDate" />
                     <input id="intime" class="time-input" aria-label="In Time time" placeholder="hh:mm AM" @bind="_form.InTime" />
                 </div>
                 <div class="time-row">
-                    <Icon Name="clock" Size="18" /><label for="outdate">Out Time</label>
+                    <Icon Name="clock" Size="18" /><label for="outdate">Out Time <span class="req">*</span></label>
                     <input id="outdate" type="date" aria-label="Out Time date" @bind="_form.OutDate" />
                     <input id="outtime" class="time-input" aria-label="Out Time time" placeholder="hh:mm AM" @bind="_form.OutTime" />
                 </div>
-                <small class="muted">Pick the date from the calendar. Type the time, e.g. 11:05 AM.</small>
+                <small class="muted">Both are required. Pick the date from the calendar and type the time, e.g. 11:05 AM.</small>
             }
         </div>
     </section>
@@ -259,7 +292,8 @@
             {
                 <small id="meternote" class="muted">Start readings are locked: they carry on from the last End reading of each meter
                     (@string.Join(", ", _starts.Where(x => x.FromInvoiceNo is not null).Select(x => $"Meter {x.Meter}: invoice {x.FromInvoiceNo}"))).
-                    Type only the End reading of the meters used on this trip.</small>
+                    Each End box starts at the last End reading: change it for the meters used on this trip.
+                    A meter whose End is left equal to its Start is not counted.</small>
                 @if (IsAdmin)
                 {
                     <div class="meter-edit">
@@ -332,6 +366,10 @@
             var current = GetStart(m.Meter);
             var oldPrefill = previous?.FirstOrDefault(p => p.Meter == m.Meter)?.Kl;
             if (current is null || current == oldPrefill) SetStartValue(m.Meter, m.Kl);
+            // The End box starts at the same reading (client request, Nov 2026): staff only change the
+            // last digits of the meters used on this trip. An End left equal to the Start = not used.
+            var end = GetEnd(m.Meter);
+            if (end is null || end == oldPrefill) SetEnd(m.Meter, m.Kl?.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
     }
     private void SetStartValue(int n, decimal? d) { if (n == 1) _form.Meter1Start = d; else if (n == 2) _form.Meter2Start = d; else _form.Meter3Start = d; }
@@ -345,6 +383,8 @@
         _form.VehicleId = _vehicle?.Id ?? 0;
         _form.Rate = _vehicle is null ? 0 : Money.ToRupees(_vehicle.RatePaise);
         _form.Trips = 1;
+        _rateOverride = false;               // a new vehicle starts from its own rate again
+        _form.RateReason = null;
     }
 
     // ---- What the read-only boxes show: the typed vehicle, or the saved invoice ----
@@ -352,8 +392,19 @@
     private string VehicleName => _shown?.VehicleName ?? _vehicle?.Nickname ?? "";
     private string SupplierName => _shown?.SupplierName ?? _vehicle?.SupplierName ?? "";
     private string CapacityText => (_shown?.CapacityLitres ?? _vehicle?.TankCapacityLitres) is { } c and > 0 ? c.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("en-IN")) : "";
-    private string RateText => _shown is not null ? Money.Format(_shown.RatePaise) : _vehicle is not null ? Money.Format(_vehicle.RatePaise) : "";
-    private string AmountText => _shown is not null ? Money.Format(_shown.AmountPaise) : _vehicle is not null ? Money.Format(InvoiceMath.Amount(1, _vehicle.RatePaise)) : "0.00";
+    private long NewRatePaise => _rateOverride ? (_form.Rate > 0 ? Money.FromRupees(Math.Round(_form.Rate, 2)) : 0) : _vehicle?.RatePaise ?? 0;
+    private string RateText => _shown is not null ? Money.Format(_shown.RatePaise) : _vehicle is not null ? Money.Format(NewRatePaise) : "";
+    private string AmountText => _shown is not null ? Money.Format(_shown.AmountPaise) : _vehicle is not null ? Money.Format(InvoiceMath.Amount(1, NewRatePaise)) : "0.00";
+
+    // ---- Rate for this trip only ----
+    private bool _rateOverride;
+    private void StartRateOverride() => _rateOverride = true;
+    private void CancelRateOverride()
+    {
+        _rateOverride = false;
+        _form.RateReason = null;
+        _form.Rate = _vehicle is null ? 0 : Money.ToRupees(_vehicle.RatePaise);
+    }
 
     private static PayState StateOf(InvoiceDetail d) => PayStates.For(d.Status, d.PaymentMode, d.AmountPaise, d.AllocatedPaise);
     private static string StatusText(InvoiceDetail d) => PayStates.Text(StateOf(d));
@@ -520,6 +571,7 @@
     // Clears the invoice but keeps "Created by": the same person usually makes several invoices in a row.
     private void ResetForm()
     {
+        _rateOverride = false;
         NewForm(_form.SalesPersonId);
         ApplyMeterStarts();
         _vehicle = null;

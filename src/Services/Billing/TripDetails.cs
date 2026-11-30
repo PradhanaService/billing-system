@@ -23,6 +23,16 @@ public static class TripDetails
         return Result<TripTimes>.Success(new TripTimes(inUtc, outUtc));
     }
 
+    // Client rule (Nov 2026): every invoice must have both In Time and Out Time (date and time).
+    public static Result<TripTimes> RequiredTimes(DateOnly? inDate, string? inTime, DateOnly? outDate, string? outTime)
+    {
+        var times = Times(inDate, inTime, outDate, outTime);
+        if (!times.Ok) return times;
+        if (times.Value!.InUtc is null) return Result<TripTimes>.Fail("In Time is required: pick the date and type the time, e.g. 11:05 AM.");
+        if (times.Value.OutUtc is null) return Result<TripTimes>.Fail("Out Time is required: pick the date and type the time, e.g. 11:35 AM.");
+        return times;
+    }
+
     public static Result<MeterReadings> Meters(decimal? s1, decimal? e1, decimal? s2, decimal? e2, decimal? s3, decimal? e3)
     {
         var values = new long?[6];

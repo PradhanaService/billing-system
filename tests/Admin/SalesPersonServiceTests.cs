@@ -12,7 +12,7 @@ public class SalesPersonServiceTests : BillingFixture
 {
     private SalesPersonService Svc2 => Svc.SalesPersons;
 
-    private InvoiceForm Invoice(long salesPerson) => new() { SalesPersonId = salesPerson, VehicleId = TripVehicle, Rate = 150 };
+    private InvoiceForm Invoice(long salesPerson) => new() { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = salesPerson, VehicleId = TripVehicle, Rate = 150 };
 
     private void AsAdmin() => Me.User = Db.AddUser(UserRole.Admin);
 
@@ -76,7 +76,7 @@ public class SalesPersonServiceTests : BillingFixture
     [Fact]
     public async Task Sales_Login_Invoice_Needs_A_Created_By_Name_And_Records_It()
     {
-        var missing = await Svc.Invoices.CreateAsync(new InvoiceForm { VehicleId = TripVehicle, Rate = 150 });
+        var missing = await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = TripVehicle, Rate = 150 });
         Assert.False(missing.Ok);
         Assert.Contains("Created by", missing.Error);
 
@@ -92,7 +92,7 @@ public class SalesPersonServiceTests : BillingFixture
     {
         AsAdmin();
 
-        var noName = (await Svc.Invoices.CreateAsync(new InvoiceForm { VehicleId = TripVehicle, Rate = 150 })).Value;
+        var noName = (await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = TripVehicle, Rate = 150 })).Value;
         var withName = (await Svc.Invoices.CreateAsync(Invoice(Seller))).Value;   // a name sent anyway is ignored
 
         Assert.Equal("Admin", (await Svc.Invoices.GetAsync(noName))!.CreatedBy);

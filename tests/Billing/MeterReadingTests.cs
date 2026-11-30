@@ -16,7 +16,7 @@ public class MeterReadingTests : BillingFixture
         var ids = new List<long>();
         foreach (var (s, e) in new[] { (100.0m, 110.0m), (110.0m, 125.5m), (125.5m, 130.0m) })
         {
-            var r = await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1Start = s, Meter1End = e });
+            var r = await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1Start = s, Meter1End = e });
             Assert.True(r.Ok, r.Error);
             ids.Add(r.Value);
         }
@@ -93,18 +93,18 @@ public class MeterReadingTests : BillingFixture
     }
 
     [Fact]
-    public async Task MTR_05_Cancelled_Invoices_Are_Skipped_And_A_Corrected_Copy_Keeps_Its_Place()
+    public async Task MTR_05_Cancelled_Invoices_Are_Skipped_And_An_Edited_Invoice_Keeps_Its_Place()
     {
         var ids = await ThreeTripsAsync();
         Me.User = Db.AddUser(UserRole.Admin);
         Assert.True((await Svc.Invoices.CancelAsync(ids[2], "Wrong vehicle", Get(ids[2]).Version)).Ok);   // invoice 3 cancelled
-        var copy = (await Svc.Invoices.ReviseAsync(ids[0], new InvoiceRevision { CapacityLitres = 12000, Rate = 160, Version = Get(ids[0]).Version })).Value;   // invoice 1 -> copy 4
+        var edited = (await Svc.Invoices.ReviseAsync(ids[0], new InvoiceRevision { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM",
+            OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", CapacityLitres = 12000, Rate = 160, Version = Get(ids[0]).Version })).Value;
+        Assert.Equal(ids[0], edited);                                          // same invoice
 
-        // Correcting the copy's End (it stands where invoice 1 stood) moves invoice 2's Start, not anything on cancelled invoices.
-        Assert.True((await Meters.UpdateAsync(copy, EditOf(copy, null, 109.0m))).Ok);
+        Assert.True((await Meters.UpdateAsync(ids[0], EditOf(ids[0], null, 109.0m))).Ok);
 
-        Assert.Equal(1090L, Get(ids[1]).Meter1StartTenths);
-        Assert.Equal(1100L, Get(ids[0]).Meter1EndTenths);                     // cancelled original untouched
+        Assert.Equal(1090L, Get(ids[1]).Meter1StartTenths);                   // the next trip follows
         Assert.Equal(1255L, Get(ids[2]).Meter1StartTenths);                   // cancelled invoice 3 untouched
         var starts = await Svc.Invoices.MeterStartsAsync();
         Assert.Equal((1255L, "2"), (starts[0].EndTenths!.Value, starts[0].FromInvoiceNo));   // the next new invoice starts at 125.5
@@ -149,9 +149,9 @@ public class MeterReadingTests : BillingFixture
     [Fact]
     public async Task MTR_08_Each_Meter_Has_Its_Own_Chain()
     {
-        var a = (await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1Start = 10, Meter1End = 20, Meter2Start = 500, Meter2End = 505 })).Value;
-        var b = (await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1Start = 20, Meter1End = 30 })).Value;
-        var c = (await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter2Start = 505, Meter2End = 509 })).Value;
+        var a = (await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1Start = 10, Meter1End = 20, Meter2Start = 500, Meter2End = 505 })).Value;
+        var b = (await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1Start = 20, Meter1End = 30 })).Value;
+        var c = (await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter2Start = 505, Meter2End = 509 })).Value;
 
         var edit = EditOf(a, 10, 20); edit.Meter2Start = 500; edit.Meter2End = 506;
         Assert.True((await Meters.UpdateAsync(a, edit)).Ok);
@@ -166,18 +166,18 @@ public class MeterReadingTests : BillingFixture
     {
         await ThreeTripsAsync();                                                  // meter 1 last ended at 130.0
 
-        var typedWrong = await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1Start = 128m, Meter1End = 140m });
+        var typedWrong = await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1Start = 128m, Meter1End = 140m });
         Assert.Contains("start reading cannot be changed", typedWrong.Error);
 
-        var endOnly = await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1End = 140m });
+        var endOnly = await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1End = 140m });
         Assert.True(endOnly.Ok, endOnly.Error);
         Assert.Equal((1300L, 1400L), (Get(endOnly.Value).Meter1StartTenths!.Value, Get(endOnly.Value).Meter1EndTenths!.Value));
 
-        var unused = await Svc.Invoices.CreateAsync(new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1Start = 140m });
+        var unused = await Svc.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1Start = 140m });
         Assert.True(unused.Ok, unused.Error);                                    // no End: meter not used on this trip
         Assert.Null(Get(unused.Value).Meter1StartTenths);
 
-        var salesReset = new InvoiceForm { SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1Start = 0m, Meter1End = 5m, MeterReplaced = true, MeterReplacedReason = "new meter" };
+        var salesReset = new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1Start = 0m, Meter1End = 5m, MeterReplaced = true, MeterReplacedReason = "new meter" };
         Assert.Contains("Only the Admin", (await Svc.Invoices.CreateAsync(salesReset)).Error);
         Me.User = Db.AddUser(UserRole.Admin);
         salesReset.SalesPersonId = null;
@@ -187,39 +187,59 @@ public class MeterReadingTests : BillingFixture
     }
 
     [Fact]
-    public async Task MTR_12_Invoice_Edit_Meters_Only_Keeps_The_Number_And_With_Rate_Goes_On_The_Corrected_Copy()
+    public async Task MTR_12_Invoice_Edit_Meters_And_Rate_Are_Saved_On_The_Same_Invoice()
     {
         var ids = await ThreeTripsAsync();
         var inv = Get(ids[1]);
         var meters = new MeterEdit { EditedBySalesPersonId = Seller, Meter1End = 124.0m, Reason = "Misread the dial" };
 
-        var onlyMeters = await Svc.Invoices.EditAsync(ids[1], new InvoiceRevision { EditedBySalesPersonId = Seller, CapacityLitres = inv.CapacityLitres,
+        var onlyMeters = await Svc.Invoices.EditAsync(ids[1], new InvoiceRevision { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM",  EditedBySalesPersonId = Seller, CapacityLitres = inv.CapacityLitres,
             Rate = 150, Version = inv.Version, Meters = meters });
 
         Assert.True(onlyMeters.Ok, onlyMeters.Error);
-        Assert.Equal((ids[1], false), (onlyMeters.Value!.InvoiceId, onlyMeters.Value.NewCopy));             // same invoice, same number
+        Assert.Equal(ids[1], onlyMeters.Value!.InvoiceId);                                                  // same invoice, same number
         Assert.Equal("invoice 3, Meter 1 start: 125.5 → 124.0", onlyMeters.Value.MeterChanges.Single().Text);
         Assert.Equal(InvoiceStatus.Posted, Get(ids[1]).Status);
 
         inv = Get(ids[1]);
-        var withRate = await Svc.Invoices.EditAsync(ids[1], new InvoiceRevision { EditedBySalesPersonId = Seller, CapacityLitres = inv.CapacityLitres,
+        var withRate = await Svc.Invoices.EditAsync(ids[1], new InvoiceRevision { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM",  EditedBySalesPersonId = Seller, CapacityLitres = inv.CapacityLitres,
             Rate = 160, Version = inv.Version, Meters = new MeterEdit { Meter1End = 123.0m, Reason = "Rate and reading" } });
 
         Assert.True(withRate.Ok, withRate.Error);
-        Assert.True(withRate.Value!.NewCopy);
-        var copy = Get(withRate.Value.InvoiceId);
-        Assert.Equal((1100L, 1230L, 16000L), (copy.Meter1StartTenths!.Value, copy.Meter1EndTenths!.Value, copy.AmountPaise));
-        Assert.Equal(1230L, Get(ids[2]).Meter1StartTenths);                     // the next trip follows the copy
-        Assert.Equal(InvoiceStatus.Cancelled, Get(ids[1]).Status);
+        Assert.Equal(ids[1], withRate.Value!.InvoiceId);                        // rate + readings: still the same invoice
+        var same = Get(ids[1]);
+        Assert.Equal((1100L, 1230L, 16000L, "2", InvoiceStatus.Posted), (same.Meter1StartTenths!.Value, same.Meter1EndTenths!.Value, same.AmountPaise, same.DisplayNo, same.Status));
+        Assert.Equal(1230L, Get(ids[2]).Meter1StartTenths);                     // the next trip follows
 
-        // A refused meter change keeps the whole edit from saving (no corrected copy is issued).
+        // A refused meter change keeps the whole edit from saving (the rate is not changed either).
         inv = Get(ids[2]);
-        var refused = await Svc.Invoices.EditAsync(ids[2], new InvoiceRevision { EditedBySalesPersonId = Seller, CapacityLitres = inv.CapacityLitres,
+        var refused = await Svc.Invoices.EditAsync(ids[2], new InvoiceRevision { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM",  EditedBySalesPersonId = Seller, CapacityLitres = inv.CapacityLitres,
             Rate = 170, Version = inv.Version, Meters = new MeterEdit { Meter1End = 100.0m, Reason = "x" } });
         Assert.False(refused.Ok);
         Assert.Equal(InvoiceStatus.Posted, Get(ids[2]).Status);
         using var db = Db.NewContext();
-        Assert.Equal(4, db.Invoices.Count());                                   // 3 trips + 1 corrected copy; the refused edit added none
+        Assert.Equal(3, db.Invoices.Count());                                   // edits never add invoices
+        Assert.Equal(17000L != db.Invoices.Single(i => i.Id == ids[2]).AmountPaise, true);
         Assert.Equal(db.LedgerEntries.Sum(e => e.DebitPaise), db.LedgerEntries.Sum(e => e.CreditPaise));
+    }
+
+    [Fact]
+    public async Task MTR_15_An_End_Left_Equal_To_Its_Start_Means_The_Meter_Was_Not_Used()
+    {
+        await ThreeTripsAsync();                                                  // meter 1 last ended at 130.0
+        var form = new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM",
+            SalesPersonId = Seller, VehicleId = TripVehicle, Rate = 150, Meter1Start = 130.0m, Meter1End = 130.0m };   // as the screen pre-fills it
+
+        var r = await Svc.Invoices.CreateAsync(form);
+
+        Assert.True(r.Ok, r.Error);
+        Assert.Null(Get(r.Value).Meter1StartTenths);
+        Assert.Null(Get(r.Value).Meter1EndTenths);
+        Assert.Equal(1300L, (await Svc.Invoices.MeterStartsAsync())[0].EndTenths);   // the chain still continues from invoice 3
+
+        // On a saved invoice, setting End = Start takes the meter off that trip.
+        var ids = Db.NewContext().Invoices.OrderBy(i => i.InvoiceNo).Select(i => i.Id).ToList();
+        Assert.True((await Meters.UpdateAsync(ids[2], EditOf(ids[2], null, 125.5m, "Meter 1 not used"))).Ok);
+        Assert.Null(Get(ids[2]).Meter1EndTenths);
     }
 }

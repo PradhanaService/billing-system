@@ -20,7 +20,7 @@ public class ReceiptUiTests : UiTest
             (_supplier, _vehicle) = await SupplierWithVehicleAsync(rate: 150m);
             _ravi = Db.AddSalesPerson("Ravi");
         }
-        return (await S.Invoices.CreateAsync(new InvoiceForm { VehicleId = _vehicle, Rate = 150m, PaymentMode = InvoicePaymentMode.Credit, SalesPersonId = _ravi })).Value;
+        return (await S.Invoices.CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = _vehicle, Rate = 150m, PaymentMode = InvoicePaymentMode.Credit, SalesPersonId = _ravi })).Value;
     }
 
     private IRenderedComponent<Receipts> PickSupplier()

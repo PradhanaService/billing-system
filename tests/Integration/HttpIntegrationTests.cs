@@ -50,7 +50,7 @@ public class HttpIntegrationTests : IClassFixture<TestAppFactory>
             var vehicles = sp.GetRequiredService<VehicleService>();
             var vehicle = (await vehicles.SearchAsync("A2", StatusFilter.All, supplier)).FirstOrDefault()?.Id
                 ?? (await vehicles.CreateAsync(new VehicleForm { Code = "A2", VehicleNo = "TN 67 C", SupplierId = supplier, TankCapacityLitres = 24000, Rate = 129.68m })).Value;
-            var invoice = await sp.GetRequiredService<InvoiceService>().CreateAsync(new InvoiceForm { VehicleId = vehicle, Rate = 129.68m });
+            var invoice = await sp.GetRequiredService<InvoiceService>().CreateAsync(new InvoiceForm { InDate = new DateOnly(2026, 11, 5), InTime = "09:00 AM", OutDate = new DateOnly(2026, 11, 5), OutTime = "11:59 PM", VehicleId = vehicle, Rate = 129.68m });
             Assert.True(invoice.Ok, invoice.Error);
             return (supplier, vehicle, invoice.Value);
         });
