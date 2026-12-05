@@ -5,3 +5,4 @@
 3. What happens to the leftover when a receipt is bigger than all open invoices?
 4. Why can an invoice not be cancelled while a receipt pays it? What must happen first?
 5. Where is the "cash only" rule for Dispatch Operators enforced?
+6. When an employee repays a salary advance, how does the Employee choice keep that receipt out of supplier invoice allocations?

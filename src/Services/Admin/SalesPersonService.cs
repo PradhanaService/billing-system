@@ -29,7 +29,7 @@ public class SalesPersonService(IDbContextFactory<AppDbContext> dbFactory, ICurr
     {
         await currentUser.RequireAsync(Permission.InvoiceCreate);
         await using var db = await dbFactory.CreateDbContextAsync();
-        var rows = await db.SalesPersons.Where(p => p.Status == RecordStatus.Active).OrderBy(p => p.Name)
+        var rows = await db.SalesPersons.Where(p => p.Status == RecordStatus.Active && p.NormalizedName != "EMPLOYEE").OrderBy(p => p.Name)
             .Select(p => new { p.Id, p.Name }).ToListAsync();
         return rows.Select(r => (r.Id, r.Name)).ToList();
     }
@@ -39,7 +39,7 @@ public class SalesPersonService(IDbContextFactory<AppDbContext> dbFactory, ICurr
     {
         await currentUser.RequireAsync(Permission.SalesPersonsManage);
         await using var db = await dbFactory.CreateDbContextAsync();
-        return await db.SalesPersons.Where(p => p.Status == RecordStatus.Active).OrderBy(p => p.Name)
+        return await db.SalesPersons.Where(p => p.Status == RecordStatus.Active && p.NormalizedName != "EMPLOYEE").OrderBy(p => p.Name)
             .Select(p => new SalesPersonRow(p.Id, p.Name, db.Invoices.Count(i => i.SalesPersonId == p.Id)))
             .ToListAsync();
     }
@@ -91,6 +91,7 @@ public class SalesPersonService(IDbContextFactory<AppDbContext> dbFactory, ICurr
         await using var db = await dbFactory.CreateDbContextAsync();
         var person = await db.SalesPersons.SingleOrDefaultAsync(p => p.Id == id && p.Status == RecordStatus.Active);
         if (person is null) return Result.Fail("Sales person not found.");
+        if (person.NormalizedName == "EMPLOYEE") return Result.Fail("The default Employee record cannot be removed.");
 
         person.Status = RecordStatus.Inactive;
         RecoveryService.MarkDeleted(person, me, Now);

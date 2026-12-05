@@ -39,7 +39,7 @@ public class BackupRestoreTests : IDisposable, IDbContextFactory<AppDbContext>
             db.SalesPersons.Add(new SalesPerson { Name = "Ravi", NormalizedName = "RAVI" });
             db.SaveChanges();
             _me = new FakeCurrentUser(new UserInfo(admin.Id, "admin", UserRole.Admin));
-            _seller = db.SalesPersons.Single().Id;
+            _seller = db.SalesPersons.Single(p => p.NormalizedName == "RAVI").Id;
         }
         var supplier = Suppliers.CreateAsync(new SupplierForm { Name = "Kaveri Tankers", ShortName = "Kaveri", Phone = "9123456780" }).Result.Value;
         _vehicle = new VehicleService(this, _me, _clock).CreateAsync(new VehicleForm { Code = "A2", VehicleNo = "TN 67 C", SupplierId = supplier, TankCapacityLitres = 24000, Rate = 150 }).Result.Value;
@@ -147,7 +147,7 @@ public class BackupRestoreTests : IDisposable, IDbContextFactory<AppDbContext>
             Assert.Empty(db.Vehicles.IgnoreQueryFilters());
             Assert.Empty(db.SalesPersons.IgnoreQueryFilters());
             Assert.Equal(2, db.Users.Count());                                       // both logins kept
-            Assert.Equal(12, db.Accounts.IgnoreQueryFilters().Count());               // built-in ledgers kept
+            Assert.Equal(13, db.Accounts.IgnoreQueryFilters().Count());               // built-in and Advance Salary ledgers kept
             Assert.All(db.NumberSeries, s => Assert.Equal(1, s.NextNo));             // numbering from 1 again
             Assert.Equal("ALL_DATA_DELETED", db.ActivityLogs.Single().Action);
             // The ledger is still append-only after the reset.

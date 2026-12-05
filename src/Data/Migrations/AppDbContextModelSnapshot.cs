@@ -235,6 +235,19 @@ namespace WaterBilling.Data.Migrations
                             Type = "Expense",
                             UpdatedAtUtc = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             Version = 1
+                        },
+                        new
+                        {
+                            Id = 13L,
+                            CreatedAtUtc = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IsSystem = true,
+                            Name = "Advance Salary",
+                            NormalizedName = "ADVANCE SALARY",
+                            Status = "Active",
+                            SystemCode = "ADVANCE_SALARY",
+                            Type = "Asset",
+                            UpdatedAtUtc = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Version = 1
                         });
                 });
 
@@ -456,6 +469,9 @@ namespace WaterBilling.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<long?>("CustomerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("SalesPersonId")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("DisplayNo")
@@ -1212,6 +1228,8 @@ namespace WaterBilling.Data.Migrations
                     b.HasIndex("CustomerId", "VoucherDate");
 
                     b.HasIndex("SupplierId", "VoucherDate");
+
+                    b.HasIndex("SalesPersonId", "VoucherDate");
 
                     b.HasIndex("Type", "Number")
                         .IsUnique();

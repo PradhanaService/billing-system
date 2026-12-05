@@ -44,6 +44,7 @@ public abstract class UiTest : TestContext
         Services.AddTransient<LedgerMasterService>();
         Services.AddTransient<OutstandingService>();
         Services.AddTransient<DashboardService>();
+        Services.AddTransient<EmployeeAdvanceService>();
         Services.AddTransient<SalesPersonService>();
         Services.AddTransient<ActivityLogService>();
         Services.AddTransient<WaterBilling.Services.Reports.ReportService>();

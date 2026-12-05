@@ -379,4 +379,20 @@ public class SalesInvoiceUiTests : UiTest
         // Payment Mode is required (client, 30/11/2026): Credit unless the test chose one.
         if (page.FindAll("select#mode").Count == 1 && string.IsNullOrEmpty(page.Find("#mode").GetAttribute("value"))) page.Find("#mode").Change("Credit");
     }
+
+    [Fact]
+    public async Task SI_28_Typing_Vehicle_Code_OnInput_Enables_Save_Immediately()
+    {
+        await SupplierWithVehicleAsync();
+        var page = RenderComponent<SalesInvoice>();
+
+        page.Find("#mode").Change("Cash");
+        page.Find("#vcode").Input("A2");
+
+        page.WaitForAssertion(() => Assert.Contains("Found in Vehicle Master", page.Markup));
+        Assert.False(page.FindAll("button").First(b => b.TextContent.Trim() == "Save").HasAttribute("disabled"));
+        FillTimes(page);
+        page.FindAll("button").First(b => b.TextContent.Trim() == "Save").Click();
+        page.WaitForAssertion(() => Assert.Contains("Invoice 1 saved for ₹129.68: Cash, paid.", page.Markup));
+    }
 }

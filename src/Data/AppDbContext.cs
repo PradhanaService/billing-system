@@ -258,7 +258,8 @@ public class AppDbContext : DbContext
                 Seed(9, "Vehicle Maintenance", AccountType.Expense, null),
                 Seed(10, "Fuel Expense", AccountType.Expense, null),
                 Seed(11, "Oil Change", AccountType.Expense, null),
-                Seed(12, "Others", AccountType.Expense, null));
+                Seed(12, "Others", AccountType.Expense, null),
+                Seed(SystemAccounts.AdvanceSalary, "Advance Salary", AccountType.Asset, "ADVANCE_SALARY"));
         });
 
         model.Entity<NumberSeries>(e =>
@@ -302,6 +303,7 @@ public class AppDbContext : DbContext
             e.HasIndex(v => new { v.ValueDate, v.Type });
             e.HasIndex(v => new { v.SupplierId, v.VoucherDate });
             e.HasIndex(v => new { v.CustomerId, v.VoucherDate });
+            e.HasIndex(v => new { v.SalesPersonId, v.VoucherDate });
             e.HasOne<Supplier>().WithMany().HasForeignKey(v => v.SupplierId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<Customer>().WithMany().HasForeignKey(v => v.CustomerId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<Vehicle>().WithMany().HasForeignKey(v => v.VehicleId).OnDelete(DeleteBehavior.Restrict);

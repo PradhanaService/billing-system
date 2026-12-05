@@ -80,6 +80,7 @@ public class LedgerPoster(TimeProvider clock, BusinessCalendar calendar)
             CustomerId = original.CustomerId,
             VehicleId = original.VehicleId,
             PurposeAccountId = original.PurposeAccountId,
+            SalesPersonId = original.SalesPersonId,
             Mode = original.Mode,
             AmountPaise = original.AmountPaise,
             ReversesVoucherId = original.Id,

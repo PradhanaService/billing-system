@@ -1,6 +1,6 @@
 # Test report: Version 1.0
 
-**Result: 311 automated tests, 311 passed.** 56 requirement IDs have named tests; see
+**Latest result: 476 automated tests, 476 passed.** 58 requirement IDs have named tests; see
 `requirement-test-matrix.md`. All tests run with `dotnet test` in about 30 seconds.
 
 ## How testing is organised

@@ -6,6 +6,7 @@
 @inject PaymentService Svc
 @inject VehicleService VehicleSvc
 @inject TimeProvider Clock
+@inject EmployeeAdvanceService EmployeeAdvances
 
 @* Payment voucher: money paid out, either an expense (Fuel, Maintenance ...) or a refund to a
    supplier or customer. No reference number (client decision, Nov 2026). Paying more cash than is in hand needs
@@ -34,7 +35,14 @@
                 @foreach (var l in _ledgers) { <option value="@l.Id">@l.Name</option> }
             </select>
         </div>
-        @if (SelectedLedger?.IsPartyRefund == true)
+        @if (SelectedLedger?.IsEmployeeAdvance == true)
+        {
+            <div class="field">
+                <label for="employee">Employee*</label>
+                <input id="employee" value="Employee" readonly />
+            </div>
+        }
+        else if (SelectedLedger?.IsPartyRefund == true)
         {
             <div class="field">
                 <label for="party">Pay To*</label>
@@ -180,6 +188,7 @@
     private PaymentForm _form = new();
     private IReadOnlyList<PaymentLedger> _ledgers = [];
     private IReadOnlyList<VehicleRow> _vehicles = [];
+    private IReadOnlyList<(long Id, string Name)> _employees = [];
     private List<(long Id, string Name)> _parties = [];
     private IReadOnlyList<PaymentRow> _history = [];
     private string _nextNo = "";
@@ -208,12 +217,15 @@
         _to = today.AddDays(1);
         _ledgers = await Svc.LedgersAsync();
         _vehicles = await VehicleSvc.SearchAsync(null, StatusFilter.All);
+        _employees = await EmployeeAdvances.ActiveEmployeesAsync();
         _nextNo = await Svc.PeekNextNumberAsync();
         _cash = await Svc.CashInHandAsync();
     }
 
     private async Task RefreshAsync()
     {
+        if (SelectedLedger?.IsEmployeeAdvance == true && _employees.Count > 0 && _form.SalesPersonId == 0)
+            _form.SalesPersonId = _employees[0].Id;
         if (SelectedLedger?.RefundTo is { } refundTo)
         {
             var isSupplier = refundTo == PartyType.Supplier;
@@ -222,7 +234,9 @@
                 ? (await SupplierSvc.SearchAsync(null, StatusFilter.All)).Select(s => (s.Id, s.Name)).ToList()
                 : (await CustomerSvc.SearchAsync(null, StatusFilter.All)).Select(c => (c.Id, c.Name)).ToList();
         }
-        _balance = _form.AccountId > 0 ? await Svc.LedgerBalanceAsync(_form.AccountId, _form.PartyType, _form.PartyId) : 0;
+        _balance = SelectedLedger?.IsEmployeeAdvance == true
+            ? _form.SalesPersonId > 0 ? await EmployeeAdvances.EmployeeBalanceAsync(_form.SalesPersonId) : 0
+            : _form.AccountId > 0 ? await Svc.LedgerBalanceAsync(_form.AccountId, _form.PartyType, _form.PartyId) : 0;
         _cash = await Svc.CashInHandAsync();
     }
 

@@ -16,6 +16,7 @@ public class BillingFixture : IDisposable
     public long VolumeVehicle { get; }
     public long Customer { get; }
     public long Seller { get; }   // the "Created by" sales person on test invoices
+    public long Employee { get; }
 
     public BillingFixture()
     {
@@ -30,7 +31,9 @@ public class BillingFixture : IDisposable
         }).Result.Value;
         Customer = Svc.Customers.CreateAsync(new CustomerForm { Name = "Meena Constructions", Phone = "9000000001" }).Result.Value;
         Svc.SalesPersons.AddAsync(new WaterBilling.Services.Admin.SalesPersonForm { Name = "Ravi" }).Wait();
-        Seller = Db.NewContext().SalesPersons.Single().Id;
+        using var people = Db.NewContext();
+        Seller = people.SalesPersons.Single(p => p.NormalizedName == "RAVI").Id;
+        Employee = people.SalesPersons.Single(p => p.NormalizedName == "EMPLOYEE").Id;
         Me.User = Db.AddUser(UserRole.SalesPerson);
     }
 

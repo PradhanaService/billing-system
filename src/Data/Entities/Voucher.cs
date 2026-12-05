@@ -14,6 +14,7 @@ public class Voucher
     public PartyType? PartyType { get; set; }
     public long? SupplierId { get; set; }
     public long? CustomerId { get; set; }
+    public long? SalesPersonId { get; set; }     // employee responsible for a salary advance
     public long? VehicleId { get; set; }
     public long? PurposeAccountId { get; set; }      // Payment: the ledger paid for
     public PaymentMode? Mode { get; set; }

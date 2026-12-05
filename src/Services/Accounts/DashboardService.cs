@@ -8,7 +8,8 @@ using WaterBilling.Services.Security;
 namespace WaterBilling.Services.Accounts;
 
 // Works out the Dashboard figures: month sales (cash and credit) and trips for the chosen month,
-// today's sales, receipts and payments, the total outstanding, today's opening and closing cash,
+// today's sales, receipts and payments, supplier/customer outstanding, employee salary advances,
+// today's opening and closing cash,
 // sales for the last 6 months, and the 3 latest invoices.
 
 public sealed record MonthSales(int Year, int Month, long SalesPaise)
@@ -20,7 +21,7 @@ public sealed record MonthSales(int Year, int Month, long SalesPaise)
 public sealed record DashboardData(
     DateOnly Today, int Year, int Month,
     long MonthSalesPaise, long TodaySalesPaise, long TodayReceiptsPaise, long TodayPaymentsPaise,   // FR-DASH-01
-    long MonthCashSalesPaise, long MonthCreditSalesPaise, int MonthTrips, long OutstandingPaise,     // FR-DASH-02
+    long MonthCashSalesPaise, long MonthCreditSalesPaise, int MonthTrips, long OutstandingPaise, long AdvanceSalaryPaise, // FR-DASH-02
     long OpeningCashPaise, long ClosingCashPaise,
     IReadOnlyList<MonthSales> LastSixMonths,                                                         // FR-DASH-04
     IReadOnlyList<InvoiceRow> RecentInvoices);                                                       // FR-DASH-06
@@ -51,6 +52,8 @@ public class DashboardService(IDbContextFactory<AppDbContext> dbFactory, ICurren
         var outstanding = await db.LedgerEntries
             .Where(e => e.AccountId == SystemAccounts.SupplierReceivables || e.AccountId == SystemAccounts.CustomerReceivables)
             .SumAsync(e => e.DebitPaise - e.CreditPaise);
+        var advanceSalary = await db.LedgerEntries.Where(e => e.AccountId == SystemAccounts.AdvanceSalary)
+            .SumAsync(e => (long?)(e.DebitPaise - e.CreditPaise)) ?? 0;
 
         var cash = await DaySalesService.CashSummaryAsync(db, today, today);
 
@@ -77,6 +80,6 @@ public class DashboardService(IDbContextFactory<AppDbContext> dbFactory, ICurren
             todayVouchers.Where(v => v.Key == VoucherType.Payment).Sum(v => v.Sum),
             monthInvoices.Where(i => i.PaymentMode == InvoicePaymentMode.Cash).Sum(i => i.AmountPaise),
             monthInvoices.Where(i => i.PaymentMode == InvoicePaymentMode.Credit).Sum(i => i.AmountPaise),
-            monthInvoices.Sum(i => i.Trips), outstanding, cash.OpeningPaise, cash.ClosingPaise, months, recent);
+            monthInvoices.Sum(i => i.Trips), outstanding, advanceSalary, cash.OpeningPaise, cash.ClosingPaise, months, recent);
     }
 }

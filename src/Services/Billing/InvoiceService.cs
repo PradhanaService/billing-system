@@ -152,7 +152,9 @@ public class InvoiceService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         var createdBy = salesPerson?.Name ?? AdminName;
 
         // Rate defaults from the vehicle. Changing it needs permission and a reason, and is logged (FR-INV-04).
-        var ratePaise = Money.FromRupees(form.Rate);
+        long ratePaise;
+        try { ratePaise = Money.FromRupees(form.Rate); }
+        catch (ArgumentException) { return Result<long>.Fail("Rate can have 2 decimal places at most."); }
         var overridden = ratePaise != vehicle.RatePaise;
         if (overridden)
         {

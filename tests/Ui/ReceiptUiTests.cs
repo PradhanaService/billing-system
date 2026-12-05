@@ -151,4 +151,27 @@ public class ReceiptUiTests : UiTest
         page.Find("#amount").Input("150");
         Assert.False(page.FindAll("button").Single(b => b.TextContent.Trim() == "Save receipt").HasAttribute("disabled"));
     }
+
+    [Fact]
+    public async Task RCP_Employee_Choice_Records_A_Salary_Advance_Repayment()
+    {
+        var employee = (await S.EmployeeAdvances.ActiveEmployeesAsync()).Single().Id;
+        var advance = await S.Payments.CreateAsync(new WaterBilling.Services.Accounts.PaymentForm
+        {
+            AccountId = SystemAccounts.AdvanceSalary, SalesPersonId = employee, Amount = 500, Mode = PaymentMode.Bank,
+        });
+        Assert.True(advance.Ok, advance.Error);
+
+        var page = RenderComponent<Receipts>();
+        page.Find("#recipientType").Change("employee");
+        Assert.Equal("Employee", page.Find("#remployee").GetAttribute("value"));
+        Assert.Contains("Outstanding salary advance: ₹500.00", page.Markup);
+        page.Find("#amount").Input("250");
+        Assert.Contains("After this receipt: ₹250.00", page.Markup);
+        page.FindAll("button").Single(b => b.TextContent.Trim() == "Save receipt").Click();
+
+        page.WaitForAssertion(() => Assert.Contains("Recorded against the employee's salary advance", page.Markup));
+        page.FindAll("button").First(b => b.TextContent.Contains("Receipt History")).Click();
+        page.WaitForAssertion(() => Assert.Contains("Salary advance repayment", page.Markup));
+    }
 }

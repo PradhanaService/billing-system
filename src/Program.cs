@@ -10,6 +10,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using WaterBilling;
 using WaterBilling.Data;
+using WaterBilling.Data.Entities;
 using WaterBilling.Services;
 using WaterBilling.Services.Security;
 
@@ -113,6 +114,7 @@ builder.Services.AddScoped<WaterBilling.Services.Accounts.StatementService>();
 builder.Services.AddScoped<WaterBilling.Services.Accounts.OutstandingService>();
 builder.Services.AddScoped<WaterBilling.Services.Accounts.DaySalesService>();
 builder.Services.AddScoped<WaterBilling.Services.Accounts.DashboardService>();
+builder.Services.AddScoped<WaterBilling.Services.Accounts.EmployeeAdvanceService>();
 builder.Services.AddScoped<WaterBilling.Services.Reports.ReportService>();
 builder.Services.AddScoped<WaterBilling.Services.Reports.TripReportService>();
 builder.Services.AddScoped<WaterBilling.Services.Billing.MeterReadingService>();
@@ -139,7 +141,45 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     using var db = scope.ServiceProvider.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContext();
+    // If upgrading from a build that already added Vouchers.SalesPersonId under an earlier migration id,
+    // adopt the new migration record before Migrate() runs so SQLite does not fail on duplicate columns.
+    if (db.Database.GetPendingMigrations().Contains("20261203180000_EmployeeSalaryAdvances"))
+    {
+        var conn = db.Database.GetDbConnection();
+        await conn.OpenAsync();
+        try
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='Vouchers'";
+            if (Convert.ToInt64(await cmd.ExecuteScalarAsync()) > 0)
+            {
+                cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Vouchers') WHERE name='SalesPersonId'";
+                if (Convert.ToInt64(await cmd.ExecuteScalarAsync()) > 0)
+                {
+                    cmd.CommandText = """
+                        INSERT OR IGNORE INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+                        VALUES ('20261203180000_EmployeeSalaryAdvances', '8.0.11');
+                        UPDATE Accounts SET Type = 'Asset', SystemCode = 'ADVANCE_SALARY', IsSystem = 1, Status = 'Active'
+                        WHERE NormalizedName = 'ADVANCE SALARY' AND DeletedAtUtc IS NULL AND SystemCode IS NULL;
+                        INSERT INTO Accounts (Id, Name, NormalizedName, Type, SystemCode, IsSystem, Status, CreatedAtUtc, UpdatedAtUtc, Version)
+                        SELECT (SELECT COALESCE(MAX(Id), 12) + 1 FROM Accounts), 'Advance Salary', 'ADVANCE SALARY', 'Asset', 'ADVANCE_SALARY', 1, 'Active', '2026-01-01 00:00:00', '2026-01-01 00:00:00', 1
+                        WHERE NOT EXISTS (SELECT 1 FROM Accounts WHERE SystemCode = 'ADVANCE_SALARY')
+                        AND NOT EXISTS (SELECT 1 FROM Accounts WHERE NormalizedName = 'ADVANCE SALARY' AND DeletedAtUtc IS NULL);
+                        """;
+                    await cmd.ExecuteNonQueryAsync();
+                }
+            }
+        }
+        finally { await conn.CloseAsync(); }
+    }
     db.Database.Migrate();
+    // Normalize any legacy vouchers saved with PartyType = 'Employee' (enum now only has Supplier/Customer).
+    db.Database.ExecuteSqlRaw("UPDATE Vouchers SET PartyType = NULL WHERE PartyType IS NOT NULL AND PartyType NOT IN ('Supplier', 'Customer');");
+    var advanceSalaryId = await db.Accounts.IgnoreQueryFilters()
+        .Where(a => a.SystemCode == "ADVANCE_SALARY")
+        .Select(a => a.Id)
+        .SingleAsync();
+    SystemAccounts.ConfigureAdvanceSalary(advanceSalaryId);
     // WAL mode: readers do not wait for the writer, and a crash mid-save cannot corrupt the file.
     db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
 
@@ -182,7 +222,14 @@ app.Use(async (context, next) =>
 app.UseStatusCodePagesWithReExecute("/not-found");
 
 app.UseHttpsRedirection();
-app.UseStaticFiles();
+// Always revalidate static assets (CSS/JS) so WebView2 never holds stale styles after an upgrade.
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx =>
+    {
+        ctx.Context.Response.Headers["Cache-Control"] = "no-cache, must-revalidate";
+    }
+});
 
 app.UseAuthentication();   // reads the login cookie
 
@@ -212,6 +259,40 @@ app.Use(async (context, next) =>
         && !path.StartsWithSegments("/not-found"))
     {
         context.Response.Redirect("/account/change-password");
+        return;
+    }
+    await next();
+});
+
+// Never cache /account pages in WebView2, and if a browser form post hits a stale antiforgery 400
+// (for instance after a service restart or upgrade), redirect back to login cleanly instead of a blank HTTP 400.
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/account")
+        && context.Request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase))
+    {
+        context.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+        context.Response.Headers["Pragma"] = "no-cache";
+        try
+        {
+            await next();
+        }
+        catch (BadHttpRequestException ex) when (ex.InnerException is Microsoft.AspNetCore.Antiforgery.AntiforgeryValidationException)
+        {
+            if (!context.Response.HasStarted)
+            {
+                context.Response.Clear();
+                context.Response.Redirect("/account/login?expired=1");
+                return;
+            }
+            throw;
+        }
+        if (context.Response.StatusCode == StatusCodes.Status400BadRequest && !context.Response.HasStarted)
+        {
+            context.Response.Clear();
+            context.Response.Redirect("/account/login?expired=1");
+            return;
+        }
         return;
     }
     await next();

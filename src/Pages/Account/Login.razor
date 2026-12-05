@@ -16,6 +16,10 @@
 {
     <div class="alert alert-ok" role="status">The database was restored from a backup. Everyone was signed out: please sign in again.</div>
 }
+@if (Expired == "1")
+{
+    <div class="alert alert-ok" role="status">Your sign-in session was refreshed. Please sign in again.</div>
+}
 
 @if (_error is not null)
 {
@@ -44,6 +48,7 @@
 
     [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
     [SupplyParameterFromQuery] private string? Restored { get; set; }
+    [SupplyParameterFromQuery] private string? Expired { get; set; }
 
     private string? _error;
 
@@ -56,7 +61,7 @@
             return;
         }
         await HttpContext.SignInAsync(result.Value!);
-        Nav.NavigateTo(SafeReturnUrl(ReturnUrl));
+        Nav.NavigateTo(SafeReturnUrl(ReturnUrl), forceLoad: true);
     }
 
     // Only allow going back to a page inside this app. "//evil.com" or "https://..." would

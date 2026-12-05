@@ -173,7 +173,7 @@ public class BackupService(StoragePaths paths, ICurrentUser currentUser, TimePro
             await db.Database.ExecuteSqlRawAsync("DELETE FROM " + Quote(table) + ";");
             await db.Database.ExecuteSqlRawAsync("DELETE FROM sqlite_sequence WHERE name = {0};", table);   // numbering starts again from 1
         }
-        await db.Database.ExecuteSqlRawAsync("DELETE FROM Accounts WHERE Id > {0};", LastSeededAccountId);
+        await db.Database.ExecuteSqlRawAsync("DELETE FROM Accounts WHERE Id > {0} AND SystemCode IS NULL;", LastSeededAccountId);
         await db.Database.ExecuteSqlRawAsync("UPDATE NumberSeries SET NextNo = 1;");
         foreach (var t in triggers) await db.Database.ExecuteSqlRawAsync(t.Sql);   // the ledger guard is back
         ActivityLogger.Add(db, clock.GetUtcNow().UtcDateTime, me, ActivityCategory.Admin, "ALL_DATA_DELETED",

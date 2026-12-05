@@ -124,3 +124,7 @@
 - Done: palette Deep Space #1B262C (top bar, text), Royal Blue #0F4C75 (selection, primary buttons, links),
   Sky Focus #3282B8 (focus outlines, hover borders, chart bars), Soft Cloud #BBE1FA (side menu, table headers,
   sign-in background). Messages keep red/green/amber. App icon re-coloured. Styles only; 328 tests passing.
+
+## 2026-12-04: Employee salary advances
+- Done: separate Advance Salary ledger, employee advance payments, repayment receipts, dashboard balance and voucher history. 476 tests passed.
+- Next: rebuild the signed setup after the existing Inno Setup compiler and publisher signing key are available.

@@ -1,0 +1,106 @@
+@page "/employee-advances"
+@attribute [Authorize(Policy = nameof(Permission.DashboardView))]
+@inherits UserContextBase
+@using WaterBilling.Services.Accounts
+@inject EmployeeAdvanceService Svc
+@inject ILogger<EmployeeAdvances> Logger
+
+<PageTitle>Advance Salary</PageTitle>
+<PageHeader IconName="wallet" Title="Outstanding Advance Salary" Subtitle="Employee balances and their ledger history." />
+@if (_error is not null) { <div class="alert alert-error" role="alert">@_error</div> }
+
+<div class="cards cards-3">
+    <div class="stat has-icon stat-dark">
+        <span class="stat-icon"><Icon Name="wallet" Size="24" Duotone="true" /></span>
+        <span class="stat-body"><div class="stat-label">Outstanding Advance Salary</div><div class="stat-value">₹@Money.Format(_totalPaise)</div></span>
+    </div>
+</div>
+
+<div class="card">
+    <h2>Outstanding Advance Salary by Employee</h2>
+    <table class="data">
+        <thead><tr><th>Employee</th><th class="num">Outstanding (₹)</th><th></th></tr></thead>
+        <tbody>
+            @foreach (var person in _employees)
+            {
+                <tr>
+                    <td>@person.EmployeeName</td>
+                    <td class="num">@Money.Format(person.BalancePaise) @(person.BalancePaise == 0 ? "· Settled" : "")</td>
+                    <td class="right"><button class="btn btn-small" @onclick="() => ShowHistoryAsync(person)">View logs</button></td>
+                </tr>
+            }
+            @if (_employees.Count == 0) { <tr><td colspan="3" class="muted">No salary advances are outstanding.</td></tr> }
+        </tbody>
+    </table>
+</div>
+
+@if (_selected is not null)
+{
+    <div class="card">
+        <h2>@_selected.EmployeeName · Advance history</h2>
+        <table class="data">
+            <thead><tr><th>Date</th><th>Voucher</th><th>Stage</th><th>Mode</th><th class="num">Amount (₹)</th><th class="num">Balance after (₹)</th><th>Status</th></tr></thead>
+            <tbody>
+                @foreach (var row in _history)
+                {
+                    <tr class="@(row.Status == VoucherStatus.Cancelled ? "muted" : "")">
+                        <td>@IndianTime.FormatDate(row.Date)</td><td>@VoucherNumbers.Plain(row.VoucherNo)</td><td>@row.Action</td><td>@row.Mode</td>
+                        <td class="num">@Money.Format(row.AmountPaise)</td><td class="num">@Money.Format(row.BalanceAfterPaise)</td>
+                        <td>@row.Status @if (row.CancelReason is not null) { <small>(@row.CancelReason)</small> }</td>
+                    </tr>
+                }
+                @if (_history.Count == 0) { <tr><td colspan="7" class="muted">No advance records for this employee.</td></tr> }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<EmployeeAdvanceBalance> _employees = [];
+    private IReadOnlyList<EmployeeAdvanceLog> _history = [];
+    private EmployeeAdvanceBalance? _selected;
+    private long _totalPaise;
+    private string? _error;
+
+    protected override async Task OnUserReadyAsync()
+    {
+        await LoadAsync();
+        RefreshWhenDataChanges(LoadAsync);
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _totalPaise = await Svc.GetBalanceAsync();
+            _employees = await Svc.EmployeesWithBalanceAsync();
+            if (_selected is not null)
+            {
+                _selected = _employees.FirstOrDefault(e => e.EmployeeId == _selected.EmployeeId);
+                _history = _selected is null ? [] : await Svc.HistoryAsync(_selected.EmployeeId);
+            }
+            _error = null;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Could not load the outstanding employee advance salary history.");
+            _error = "Advance salary details could not be loaded. Reload the page and try again.";
+        }
+    }
+
+    private async Task ShowHistoryAsync(EmployeeAdvanceBalance employee)
+    {
+        try
+        {
+            _selected = employee;
+            _history = await Svc.HistoryAsync(employee.EmployeeId);
+            _error = null;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Could not load the advance salary ledger history for Employee {EmployeeId}.", employee.EmployeeId);
+            _history = [];
+            _error = "Employee advance salary logs could not be loaded. Reload the page and try again.";
+        }
+    }
+}

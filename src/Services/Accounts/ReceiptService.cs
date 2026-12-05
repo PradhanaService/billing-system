@@ -13,8 +13,9 @@ namespace WaterBilling.Services.Accounts;
 public sealed class ReceiptForm
 {
     public PartyType PartyType { get; set; } = PartyType.Supplier;
+    public bool IsEmployee { get; set; }
+    public long SalesPersonId { get; set; }
 
-    [Range(1, long.MaxValue, ErrorMessage = "Choose the party.")]
     public long PartyId { get; set; }
 
     public PaymentMode Mode { get; set; } = PaymentMode.Cash;
@@ -36,10 +37,11 @@ public sealed class ReceiptForm
 public sealed record AllocationLine(long InvoiceId, string InvoiceNo, DateOnly InvoiceDate, long VehicleId, string VehicleNo,
     long OutstandingBeforePaise, long AllocatedPaise);
 
-public sealed record ReceiptRow(long VoucherId, string DisplayNo, DateOnly Date, PartyType PartyType, string PartyName,
+public sealed record ReceiptRow(long VoucherId, string DisplayNo, DateOnly Date, PartyType? PartyType, string PartyName,
     PaymentMode Mode, string? ReferenceNo, long AmountPaise, long AllocatedPaise, VoucherStatus Status, string? CancelReason, int Version)
 {
     public IReadOnlyList<string> InvoicesPaid { get; init; } = [];   // "Invoices paid" column
+    public bool IsEmployee { get; init; }
 }
 
 // One unpaid invoice offered in the Receipt's "Pending invoices" list.
@@ -72,6 +74,8 @@ public class ReceiptService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
     {
         var me = await currentUser.RequireAsync(Permission.ReceiptCreate);
         if (FormValidator.FirstError(form) is { } error) return Result<long>.Fail(error);
+        if (form.IsEmployee ? form.SalesPersonId <= 0 : form.PartyId <= 0)
+            return Result<long>.Fail(form.IsEmployee ? "Choose the employee." : "Choose the party.");
         if (form.Mode != PaymentMode.Cash && !me.Has(Permission.ReceiptBankUpi))
             return Result<long>.Fail("Your role can record cash receipts only.");
         // Client decision (Nov 2026, final design): no Reference No. box, so it is optional for every mode
@@ -81,14 +85,23 @@ public class ReceiptService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         await using var db = await dbFactory.CreateDbContextAsync();
         await using var tx = await db.Database.BeginTransactionAsync();
 
-        var partyName = await PartyNameAsync(db, form.PartyType, form.PartyId);
+        var partyName = form.IsEmployee
+            ? await db.SalesPersons.Where(p => p.Id == form.SalesPersonId && p.Status == RecordStatus.Active).Select(p => p.Name).SingleOrDefaultAsync()
+            : await PartyNameAsync(db, form.PartyType, form.PartyId);
         if (partyName is null) return Result<long>.Fail("Party not found.");
 
         // The receipt pays the invoices the user ticked, in full; money left over stays on the party's
         // account as an advance (Advances.cs), used by their next invoices.
         // Nothing ticked (FR-TXN-09): whole open invoices, oldest first; the rest is an advance.
         // Either way an invoice is never part paid (client decision, Nov 2026).
-        var open = await OpenInvoicesAsync(db, form.PartyType, form.PartyId);
+        List<(Invoice Invoice, string VehicleNo)> open = form.IsEmployee ? [] : await OpenInvoicesAsync(db, form.PartyType, form.PartyId);
+        if (form.IsEmployee)
+        {
+            var employeeDue = await db.LedgerEntries.Where(e => e.AccountId == SystemAccounts.AdvanceSalary)
+                .SumAsync(e => (long?)(e.DebitPaise - e.CreditPaise)) ?? 0;
+            if (employeeDue <= 0 || amount > employeeDue)
+                return Result<long>.Fail("The receipt cannot be more than this employee's outstanding salary advance.");
+        }
         if (form.InvoiceIds.Count > 0)
         {
             var wanted = form.InvoiceIds.ToHashSet();
@@ -102,9 +115,9 @@ public class ReceiptService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         }
         var allocations = Allocate(open, amount);
 
-        long? supplier = form.PartyType == PartyType.Supplier ? form.PartyId : null;
-        long? customer = form.PartyType == PartyType.Customer ? form.PartyId : null;
-        var partyAccount = SystemAccounts.ForParty(form.PartyType);
+        long? supplier = !form.IsEmployee && form.PartyType == PartyType.Supplier ? form.PartyId : null;
+        long? customer = !form.IsEmployee && form.PartyType == PartyType.Customer ? form.PartyId : null;
+        var partyAccount = form.IsEmployee ? SystemAccounts.AdvanceSalary : SystemAccounts.ForParty(form.PartyType);
         var text = $"Receipt - {form.Mode}" + (string.IsNullOrWhiteSpace(form.ReferenceNo) ? "" : $" ref {form.ReferenceNo.Trim()}");
 
         // P3: Dr Cash/Bank/UPI, Cr party. The credit is split by vehicle so vehicle balances
@@ -117,12 +130,15 @@ public class ReceiptService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
                 supplier, customer, byVehicle.Key.VehicleId));
         }
         var unallocated = amount - allocations.Sum(a => a.AllocatedPaise);
-        if (unallocated > 0) lines.Add(LineDraft.Cr(partyAccount, unallocated, $"{text} (on account)", supplier, customer));
+        if (form.IsEmployee)
+            lines.Add(LineDraft.Cr(partyAccount, amount, $"Salary advance repayment - {partyName}"));
+        else if (unallocated > 0) lines.Add(LineDraft.Cr(partyAccount, unallocated, $"{text} (on account)", supplier, customer));
 
         var voucher = new Voucher
         {
             Type = VoucherType.Receipt,
-            PartyType = form.PartyType,
+            PartyType = form.IsEmployee ? null : form.PartyType,
+            SalesPersonId = form.IsEmployee ? form.SalesPersonId : null,
             SupplierId = supplier,
             CustomerId = customer,
             Mode = form.Mode,
@@ -150,7 +166,7 @@ public class ReceiptService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         }
 
         ActivityLogger.Add(db, Now, me, ActivityCategory.Finance, "RECEIPT_CREATED", nameof(Voucher), voucher.Id,
-            after: new { voucher.DisplayNo, Party = partyName, Mode = form.Mode.ToString(), voucher.AmountPaise, UnallocatedPaise = unallocated });
+            after: new { voucher.DisplayNo, Party = partyName, Mode = form.Mode.ToString(), voucher.AmountPaise, UnallocatedPaise = form.IsEmployee ? 0 : unallocated });
         await db.SaveChangesAsync();
         await tx.CommitAsync();
         return Result<long>.Success(voucher.Id);
@@ -206,32 +222,72 @@ public class ReceiptService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
     {
         await currentUser.RequireAsync(Permission.ReceiptCreate);
         await using var db = await dbFactory.CreateDbContextAsync();
-        var query =
-            from v in db.Vouchers
-            where v.Type == VoucherType.Receipt && v.VoucherDate >= f.From && v.VoucherDate <= f.To
-            join s in db.Suppliers on v.SupplierId equals s.Id into sj
-            from s in sj.DefaultIfEmpty()
-            join c in db.Customers on v.CustomerId equals c.Id into cj
-            from c in cj.DefaultIfEmpty()
-            select new { v, PartyName = s != null ? s.Name : c!.Name };
-        if (f.PartyType is { } pt) query = query.Where(x => x.v.PartyType == pt);
-        if (f.PartyId is { } pid) query = query.Where(x => x.v.SupplierId == pid || x.v.CustomerId == pid);
-        if (f.Mode is { } m) query = query.Where(x => x.v.Mode == m);
-        if (f.Status is { } st) query = query.Where(x => x.v.Status == st);
-
-        var rows = await query.OrderByDescending(x => x.v.Number).ToListAsync();
-        var ids = rows.Select(r => r.v.Id).ToList();
+        if (f.To < f.From) return [];
+        var vouchers = await db.Vouchers.AsNoTracking()
+            .Where(v => v.Type == VoucherType.Receipt
+                && v.VoucherDate >= f.From && v.VoucherDate <= f.To
+                && (f.PartyType == null || v.PartyType == f.PartyType)
+                && (f.PartyId == null || v.SupplierId == f.PartyId || v.CustomerId == f.PartyId || v.SalesPersonId == f.PartyId)
+                && (f.Mode == null || v.Mode == f.Mode)
+                && (f.Status == null || v.Status == f.Status))
+            .OrderByDescending(v => v.Number)
+            .ThenByDescending(v => v.Id)
+            .Select(v => new
+            {
+                v.Id,
+                v.DisplayNo,
+                v.VoucherDate,
+                v.PartyType,
+                v.SupplierId,
+                v.CustomerId,
+                v.SalesPersonId,
+                v.Mode,
+                v.ReferenceNo,
+                v.AmountPaise,
+                v.Status,
+                v.CancelReason,
+                v.Version,
+            })
+            .ToListAsync();
+        if (vouchers.Count == 0) return [];
+        var supplierNames = await db.Suppliers.IgnoreQueryFilters().AsNoTracking()
+            .Select(s => new { s.Id, s.Name })
+            .ToDictionaryAsync(s => s.Id, s => s.Name);
+        var customerNames = await db.Customers.IgnoreQueryFilters().AsNoTracking()
+            .Select(c => new { c.Id, c.Name })
+            .ToDictionaryAsync(c => c.Id, c => c.Name);
         // Cancelled receipts keep showing what they had paid (their allocations are inactive).
-        var paid = await (from a in db.ReceiptAllocations
-                          join i in db.Invoices on a.InvoiceId equals i.Id
-                          where ids.Contains(a.VoucherId)
-                          select new { a.VoucherId, a.IsActive, a.AmountPaise, i.InvoiceNo, i.DisplayNo }).ToListAsync();
+        var voucherIds = vouchers.Select(v => v.Id).ToHashSet();
+        var invoiceNos = await db.Invoices.AsNoTracking()
+            .Select(i => new { i.Id, i.InvoiceNo, i.DisplayNo })
+            .ToDictionaryAsync(i => i.Id);
+        var allocations = await db.ReceiptAllocations.AsNoTracking()
+            .Select(a => new { a.VoucherId, a.InvoiceId, a.IsActive, a.AmountPaise })
+            .ToListAsync();
+        var paid = allocations
+            .Where(a => voucherIds.Contains(a.VoucherId) && invoiceNos.ContainsKey(a.InvoiceId))
+            .Select(a => new
+            {
+                a.VoucherId,
+                a.IsActive,
+                a.AmountPaise,
+                invoiceNos[a.InvoiceId].InvoiceNo,
+                invoiceNos[a.InvoiceId].DisplayNo,
+            })
+            .ToList();
         var allocated = paid.Where(p => p.IsActive).GroupBy(p => p.VoucherId).ToDictionary(g => g.Key, g => g.Sum(p => p.AmountPaise));
         var numbers = paid.GroupBy(p => p.VoucherId)
             .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.OrderByDescending(p => p.InvoiceNo).Select(p => p.DisplayNo).Distinct().ToList());
-        return rows.Select(r => new ReceiptRow(r.v.Id, r.v.DisplayNo, r.v.VoucherDate, r.v.PartyType!.Value, r.PartyName,
-            r.v.Mode!.Value, r.v.ReferenceNo, r.v.AmountPaise, allocated.GetValueOrDefault(r.v.Id), r.v.Status, r.v.CancelReason, r.v.Version)
-            { InvoicesPaid = numbers.GetValueOrDefault(r.v.Id, []) }).ToList();
+        return vouchers.Select(v =>
+        {
+            var isEmployee = v.SalesPersonId is not null || (v.SupplierId is null && v.CustomerId is null && v.PartyType is null);
+            return new ReceiptRow(v.Id, v.DisplayNo ?? "", v.VoucherDate, v.PartyType,
+                isEmployee ? "Employee"
+                : v.SupplierId is { } sid ? supplierNames.GetValueOrDefault(sid, "Supplier")
+                : v.CustomerId is { } cid ? customerNames.GetValueOrDefault(cid, "Customer") : "—",
+                v.Mode ?? PaymentMode.Cash, v.ReferenceNo, v.AmountPaise, allocated.GetValueOrDefault(v.Id), v.Status, v.CancelReason, v.Version)
+            { InvoicesPaid = numbers.GetValueOrDefault(v.Id, []), IsEmployee = isEmployee };
+        }).ToList();
     }
 
     // "Advance available" on the Receipt screen: money already received and not yet used by invoices.

@@ -62,11 +62,23 @@ public sealed class MainForm : Form
             await _view.EnsureCoreWebView2Async(environment);
             AppWindow.Configure(_view.CoreWebView2!, this);
             _view.CoreWebView2!.DocumentTitleChanged += (_, _) => Text = TitleFor(_view.CoreWebView2.DocumentTitle);
+            _view.CoreWebView2!.NavigationCompleted += async (_, args) =>
+            {
+                if (!args.IsSuccess && args.HttpStatusCode == 400 && (DateTime.UtcNow - _last400RecoveryUtc).TotalSeconds > 3)
+                {
+                    _last400RecoveryUtc = DateTime.UtcNow;
+                    await _view.CoreWebView2.Profile.ClearBrowsingDataAsync(
+                        CoreWebView2BrowsingDataKinds.Cookies | CoreWebView2BrowsingDataKinds.DiskCache);
+                    _view.Source = new Uri(AppAddress, "account/login?expired=1");
+                }
+            };
         }
 
         _view.Source = AppAddress;
         _waiting.Visible = false;
     }
+
+    private DateTime _last400RecoveryUtc;
 
     private static async Task<bool> ServiceIsReadyAsync(TimeSpan limit)
     {

@@ -6,8 +6,8 @@
 | Project planning + UI/UX | Screen designs (Figma), black-and-white layout, simple flow |
 | Core modules | Dashboard, Supplier/Customer/Vehicle Masters, Sales Invoice with PDF |
 | Accounts & transactions | Receipt (with oldest-first allocation), Payment, Ledger Master, double-entry ledger, statements, Day Sales and Day Closing, Invoice Display |
-| Reports, testing, packing | 8 reports with PDF; 3 test rounds (311 automated tests); Windows installer |
-| Also | Login with 4 roles, activity log, backup, starting invoice number |
+| Reports, testing, packing | 8 reports with PDF; 3 test rounds; Windows installer |
+| Also | Login with Admin and Sales roles, activity log, backup, starting invoice number, employee salary advances (added 04/12/2026) |
 
 ## Not built in Version 1.0
 | Item | Why | Status |
@@ -17,7 +17,7 @@
 | Vehicle transfer between suppliers | CLAUDE.md §3 | Version 1.1 |
 | Dated rate history | CLAUDE.md §3 (rate is one value per vehicle) | Version 1.1 |
 | Consolidated invoice, fleet statement | CLAUDE.md §3 | Version 1.1 |
-| Staff advances, Staff Outstanding report | CLAUDE.md §3 | Version 1.1 |
+| Staff Outstanding report | CLAUDE.md §3 | Version 1.1 |
 | Manual allocation of receipts | CLAUDE.md §3 (oldest-first is automatic) | Version 1.1 |
 | Reopening a closed day | CLAUDE.md §3 | Version 1.1 |
 | 6 PM manual-override window | Part of meter dispensing | Version 1.1 |

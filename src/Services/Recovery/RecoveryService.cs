@@ -190,9 +190,10 @@ public class RecoveryService(IDbContextFactory<AppDbContext> dbFactory, ICurrent
             db.Accounts.Remove(a);
             Log(RecoveryKind.Ledger, a.Id, new { a.Name });
         }
-        // A name used on invoices is kept (hidden) so those invoices still show who made them.
+        // A name used on invoices or salary-advance vouchers is kept (hidden) so their history keeps its employee.
         foreach (var p in await db.SalesPersons.IgnoreQueryFilters().Where(x => x.DeletedAtUtc <= before
-                     && !db.Invoices.Any(i => i.SalesPersonId == x.Id)).ToListAsync())
+                     && !db.Invoices.Any(i => i.SalesPersonId == x.Id)
+                     && !db.Vouchers.Any(v => v.SalesPersonId == x.Id)).ToListAsync())
         {
             db.SalesPersons.Remove(p);
             Log(RecoveryKind.SalesPerson, p.Id, new { p.Name });

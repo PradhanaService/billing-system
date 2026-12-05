@@ -163,7 +163,7 @@ public class ReceiptServiceTests : BillingFixture
         await Rcp.CreateAsync(Form(200, PaymentMode.Upi, "UTR9"));
 
         var all = new ReceiptFilter(DateOnly.MinValue, DateOnly.MaxValue);
-        Assert.Equal(2, (await Rcp.HistoryAsync(all)).Count);
+        Assert.Equal(["RV-2", "RV-1"], (await Rcp.HistoryAsync(all)).Select(row => row.DisplayNo));
         Assert.Equal("RV-2", Assert.Single(await Rcp.HistoryAsync(all with { Mode = PaymentMode.Upi })).DisplayNo);
         Assert.Empty(await Rcp.HistoryAsync(all with { Status = VoucherStatus.Cancelled }));
         Assert.Equal(2, (await Rcp.HistoryAsync(all with { PartyId = Supplier })).Count);
@@ -182,5 +182,19 @@ public class ReceiptServiceTests : BillingFixture
         Assert.Equal(ctx.LedgerEntries.Sum(e => e.DebitPaise), ctx.LedgerEntries.Sum(e => e.CreditPaise));
         foreach (var g in ctx.LedgerEntries.ToList().GroupBy(e => e.VoucherId))
             Assert.Equal(g.Sum(e => e.DebitPaise), g.Sum(e => e.CreditPaise));
+    }
+
+    [Fact]
+    public async Task FR_TXN_12_History_Loads_Supplier_Allocated_And_Employee_Receipts_Together()
+    {
+        var inv = await CreditInvoiceAsync(TripVehicle);
+        Assert.True((await Rcp.CreateAsync(new ReceiptForm { PartyType = PartyType.Supplier, PartyId = Supplier, Amount = 150, InvoiceIds = [inv] })).Ok);
+        Assert.True((await Svc.Payments.CreateAsync(new PaymentForm { AccountId = SystemAccounts.AdvanceSalary, SalesPersonId = Employee, Amount = 200, Mode = PaymentMode.Bank })).Ok);
+        Assert.True((await Rcp.CreateAsync(new ReceiptForm { IsEmployee = true, SalesPersonId = Employee, Amount = 50, Mode = PaymentMode.Bank })).Ok);
+
+        var rows = await Rcp.HistoryAsync(new ReceiptFilter(DateOnly.MinValue, DateOnly.MaxValue));
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(rows, r => r.IsEmployee && r.PartyName == "Employee" && r.AmountPaise == 5000);
+        Assert.Contains(rows, r => !r.IsEmployee && r.InvoicesPaid.Contains("1") && r.AmountPaise == 15000);
     }
 }

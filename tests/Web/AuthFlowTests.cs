@@ -71,6 +71,22 @@ public class AuthFlowTests : IClassFixture<TestAppFactory>
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/")).StatusCode);   // still logged in
     }
+
+    [Fact]
+    public async Task Browser_Logout_With_Stale_Token_Redirects_To_Login_Instead_Of_400()
+    {
+        var client = await _factory.AdminClientAsync();
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/account/logout")
+        {
+            Content = new FormUrlEncodedContent([new("returnUrl", "/")]),
+        };
+        req.Headers.Accept.ParseAdd("text/html");
+
+        var response = await client.SendAsync(req);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/account/login?expired=1", response.Headers.Location!.OriginalString);
+    }
 }
 
 // A fresh app, so the seed admin still has the temporary password.

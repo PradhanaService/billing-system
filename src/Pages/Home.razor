@@ -7,7 +7,7 @@
 
 @* Dashboard: this month's and today's sales, receipts, payments and outstanding, a 6-month sales chart,
    quick links and the last 3 invoices (full width). The figures refresh by themselves after any save.
-   Clicking "Outstanding amount" opens the list of who has to pay.
+   The Outstanding and Advance Salary cards open their balance details.
    Final design (Nov 2026): no Water trips, Opening cash or Closing cash cards. *@
 
 <PageTitle>Dashboard · Water Supply Billing</PageTitle>
@@ -27,7 +27,7 @@
         @Stat("download", "Today's receipt", $"₹{Money.Format(_d.TodayReceiptsPaise)}")
         @Stat("upload", "Today's payment", $"₹{Money.Format(_d.TodayPaymentsPaise)}")
     </div>
-    <div class="cards cards-3">
+    <div class="cards cards-4">
         @Stat("cash", $"Cash sales ({MonthName})", $"₹{Money.Format(_d.MonthCashSalesPaise)}")
         @Stat("card", $"Credit sales ({MonthName})", $"₹{Money.Format(_d.MonthCreditSalesPaise)}")
         @* Opens the detail: who has to give money. *@
@@ -36,6 +36,13 @@
             <span class="stat-body">
                 <div class="stat-label">Outstanding amount</div><div class="stat-value">₹@Money.Format(_d.OutstandingPaise)</div>
                 <div class="stat-more">View details</div>
+            </span>
+        </a>
+        <a class="stat has-icon stat-link stat-edge" href="/employee-advances" title="See outstanding employee advance balances">
+            <span class="stat-icon"><Icon Name="wallet" Size="24" Duotone="true" /></span>
+            <span class="stat-body">
+                <div class="stat-label">Outstanding Advance Salary</div><div class="stat-value">₹@Money.Format(_d.AdvanceSalaryPaise)</div>
+                <div class="stat-more">View employee balances and logs</div>
             </span>
         </a>
     </div>

@@ -18,6 +18,7 @@ public sealed class PaymentForm
     // Only for a refund to a party (Ledger = Trade Receivables).
     public PartyType PartyType { get; set; } = PartyType.Supplier;
     public long PartyId { get; set; }
+    public long SalesPersonId { get; set; }
 
     [StringLength(120)] public string? PayTo { get; set; }
     public long? VehicleId { get; set; }
@@ -32,7 +33,7 @@ public sealed class PaymentForm
     public bool ConfirmAboveCash { get; set; }
 }
 
-public sealed record PaymentLedger(long Id, string Name, PartyType? RefundTo)
+public sealed record PaymentLedger(long Id, string Name, PartyType? RefundTo, bool IsEmployeeAdvance = false)
 {
     public bool IsPartyRefund => RefundTo is not null;
 }
@@ -42,7 +43,7 @@ public sealed record PaymentRow(long VoucherId, string DisplayNo, DateOnly Date,
 
 public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentUser currentUser, TimeProvider clock, LedgerPoster poster)
 {
-    // Ledgers a payment may go to: active expense ledgers, plus refunds to suppliers or customers.
+    // Ledgers a payment may go to: active expense ledgers, refunds to parties, or employee salary advances.
     public async Task<IReadOnlyList<PaymentLedger>> LedgersAsync()
     {
         await currentUser.RequireAsync(Permission.PaymentCreate);
@@ -52,7 +53,7 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         return accounts.Select(a => new PaymentLedger(a.Id,
                 a.Id == SystemAccounts.SupplierReceivables ? "Refund / payout to supplier"
                 : a.Id == SystemAccounts.CustomerReceivables ? "Refund / payout to customer" : a.Name,
-                IsParty(a.Id) ? PartyTypeOf(a.Id) : null))
+                IsParty(a.Id) ? PartyTypeOf(a.Id) : null, a.Id == SystemAccounts.AdvanceSalary))
             .OrderBy(l => l.IsPartyRefund).ThenBy(l => l.Name).ToList();
     }
 
@@ -118,6 +119,7 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
         {
             Type = VoucherType.Payment,
             PurposeAccountId = account.Id,
+            SalesPersonId = account.Id == SystemAccounts.AdvanceSalary ? form.SalesPersonId : null,
             VehicleId = vehicleId,
             Mode = form.Mode,
             ReferenceNo = PartyRules.TidyOrNull(form.ReferenceNo),
@@ -128,7 +130,18 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
 
         List<LineDraft> lines;
         string ledgerName;
-        if (IsParty(account.Id))
+        if (account.Id == SystemAccounts.AdvanceSalary)
+        {
+            var employee = await db.SalesPersons.SingleOrDefaultAsync(p => p.Id == form.SalesPersonId && p.Status == RecordStatus.Active);
+            if (employee is null) return Result<long>.Fail("Choose an active employee.");
+            voucher.PayTo = employee.Name;
+            ledgerName = account.Name;
+            lines = [
+                LineDraft.Dr(account.Id, amount, $"Salary advance to {employee.Name}"),
+                LineDraft.Cr(moneyAccount, amount, $"Salary advance paid to {employee.Name}"),
+            ];
+        }
+        else if (IsParty(account.Id))
         {
             // P5: refund or payout to a party. Dr party, Cr Cash/Bank/UPI.
             var partyType = PartyTypeOf(account.Id);
@@ -224,7 +237,8 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
             orderby v.Number descending
             select new PaymentRow(v.Id, v.DisplayNo, v.VoucherDate,
                 a.SystemCode == "AR_SUPPLIERS" || a.SystemCode == "AR_CUSTOMERS" ? "Refund" : a.Name,
-                v.PayTo, veh == null ? null : veh.VehicleNo, v.Mode!.Value, v.ReferenceNo, v.AmountPaise, v.Status, v.CancelReason, v.Version);
+                a.Id == SystemAccounts.AdvanceSalary ? "Employee" : v.PayTo,
+                veh == null ? null : veh.VehicleNo, v.Mode!.Value, v.ReferenceNo, v.AmountPaise, v.Status, v.CancelReason, v.Version);
         return await query.ToListAsync();
     }
 
@@ -239,5 +253,5 @@ public class PaymentService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
     // Expense ledgers made by users, or the two party ledgers (refunds). Never cash, bank,
     // sales, equity or the cash over/short ledger (that one is only for day closing).
     private static bool IsPayable(Account a) =>
-        (a.Type == AccountType.Expense && !a.IsSystem) || IsParty(a.Id);
+        (a.Type == AccountType.Expense && !a.IsSystem) || IsParty(a.Id) || a.Id == SystemAccounts.AdvanceSalary;
 }

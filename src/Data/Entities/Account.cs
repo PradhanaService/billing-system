@@ -35,6 +35,12 @@ public static class SystemAccounts
     public const long WaterSales = 6;
     public const long CashOverShort = 7;
     public const long OpeningBalanceEquity = 8;
+    private static long _advanceSalary = 13;
+    public static long AdvanceSalary => Interlocked.Read(ref _advanceSalary);
+
+    // Existing databases may already have an "Advance Salary" ledger with another Id.
+    // Startup binds this system account to that row instead of moving its ledger history.
+    public static void ConfigureAdvanceSalary(long id) => Interlocked.Exchange(ref _advanceSalary, id);
 
     // Where money comes in or goes out for each mode.
     public static long ForMode(PaymentMode mode) => mode switch

@@ -6,6 +6,8 @@
 @inject ReceiptService Svc
 @inject SupplierService Suppliers
 @inject TimeProvider Clock
+@inject EmployeeAdvanceService EmployeeAdvances
+@inject ILogger<Receipts> Logger
 
 @* Receipt (final design, Nov 2026): money received from a supplier, set against the supplier's
    pending invoices. The user ticks one or more invoices in "Pending invoices" (a supplier often pays
@@ -17,7 +19,7 @@
 
 <PageTitle>Receipt</PageTitle>
 
-<PageHeader IconName="receipt-in" Title="Receipt" Subtitle="Money received from a supplier.">
+<PageHeader IconName="receipt-in" Title="Receipt" Subtitle="Money received from a supplier or employee.">
     <button class="btn" @onclick="OpenHistoryAsync"><Icon Name="table" Size="18" /> Receipt History</button>
 </PageHeader>
 
@@ -35,14 +37,27 @@
             <input id="rdate" value="@IndianTime.FormatDate(_today)" readonly />
         </div>
         <div class="field">
-            <label for="rsup">Supplier*</label>
-            <select id="rsup" @bind="_supplierId" @bind:after="OnSupplierChangedAsync">
-                <option value="0">Choose supplier</option>
-                @foreach (var s in _suppliers) { <option value="@s.Id">@s.Name</option> }
+            <label for="recipientType">Received from*</label>
+            <select id="recipientType" @bind="_recipientType" @bind:after="OnRecipientChangedAsync">
+                <option value="supplier">Supplier</option><option value="employee">Employee</option>
             </select>
-            @if (_supplierId != 0 && _advanceAvailable > 0)
+        </div>
+        <div class="field">
+            @if (_employeeMode)
             {
-                <small id="advnote" class="ok-note"><Icon Name="wallet" Size="14" /> Advance with us: ₹@Money.Format(_advanceAvailable). It pays this supplier's next invoices automatically.</small>
+                <label for="remployee">Employee*</label>
+                <input id="remployee" value="Employee" readonly />
+                @if (_employeeId != 0) { <small class="ok-note">Outstanding salary advance: ₹@Money.Format(_employeeOutstanding). After this receipt: ₹@Money.Format(Math.Max(0, _employeeOutstanding - AmountPaise)).</small> }
+            }
+            else
+            {
+                <label for="rsup">Supplier*</label>
+                <select id="rsup" @bind="_supplierId" @bind:after="OnRecipientChangedAsync">
+                    <option value="0">Choose supplier</option>
+                    @foreach (var s in _suppliers) { <option value="@s.Id">@s.Name</option> }
+                </select>
+                @if (_supplierId != 0 && _advanceAvailable > 0)
+                { <small id="advnote" class="ok-note"><Icon Name="wallet" Size="14" /> Advance with us: ₹@Money.Format(_advanceAvailable). It pays this supplier's next invoices automatically.</small> }
             }
         </div>
         <div class="field">
@@ -56,7 +71,7 @@
     </div>
 
     @* ---------- Pending invoices: a drop-down list with tick boxes ---------- *@
-    @if (_supplierId != 0)
+    @if (!_employeeMode && _supplierId != 0)
     {
         <div class="field pending">
             <label id="plabel">Pending invoices@(_pending.Count > 0 ? "*" : "")</label>
@@ -180,8 +195,8 @@
                     {
                         <tr class="@(r.Status == VoucherStatus.Cancelled ? "muted" : "")">
                             <td>@VoucherNumbers.Plain(r.DisplayNo)</td><td class="nowrap">@IndianTime.FormatDate(r.Date)</td><td>@r.PartyName</td><td>@r.Mode</td><td>@r.ReferenceNo</td>
-                            <td>@(r.InvoicesPaid.Count == 0 ? "On account" : string.Join(", ", r.InvoicesPaid))
-                                @if (r.Status == VoucherStatus.Posted && r.AmountPaise > r.AllocatedPaise) { <br /><small class="ok-note">Advance not yet used: ₹@Money.Format(r.AmountPaise - r.AllocatedPaise)</small> }</td>
+                            <td>@(r.IsEmployee ? "Salary advance repayment" : r.InvoicesPaid.Count == 0 ? "On account" : string.Join(", ", r.InvoicesPaid))
+                                @if (!r.IsEmployee && r.Status == VoucherStatus.Posted && r.AmountPaise > r.AllocatedPaise) { <br /><small class="ok-note">Advance not yet used: ₹@Money.Format(r.AmountPaise - r.AllocatedPaise)</small> }</td>
                             <td class="num">@Money.Format(r.AmountPaise)</td>
                             <td><span class="badge @(r.Status == VoucherStatus.Cancelled ? "badge-bad" : "")">@r.Status</span> @if (r.CancelReason is not null) { <small>(@r.CancelReason)</small> }</td>
                             <td class="nowrap">
@@ -208,7 +223,12 @@
 
 @code {
     private IReadOnlyList<(long Id, string Name)> _suppliers = [];
+    private IReadOnlyList<(long Id, string Name)> _employees = [];
     private long _supplierId;
+    private long _employeeId;
+    private string _recipientType = "supplier";
+    private bool _employeeMode => _recipientType == "employee";
+    private long _employeeOutstanding;
     private PaymentMode _mode = PaymentMode.Cash;
     private IReadOnlyList<PendingInvoice> _pending = [];
     private readonly HashSet<long> _chosen = [];
@@ -231,13 +251,14 @@
     private IEnumerable<PendingInvoice> Chosen => _pending.Where(p => _chosen.Contains(p.Id));
     private long ChosenTotal => Chosen.Sum(p => p.DuePaise);
     private bool AllChosen => _pending.Count > 0 && _chosen.Count == _pending.Count;
-    private bool CanSave => _supplierId != 0 && _amount > 0 && (_pending.Count == 0 || (_chosen.Count > 0 && AmountPaise >= ChosenTotal));
+    private bool CanSave => (_employeeMode ? _employeeId != 0 && AmountPaise <= _employeeOutstanding : _supplierId != 0 && (_pending.Count == 0 || (_chosen.Count > 0 && AmountPaise >= ChosenTotal))) && _amount > 0;
     private long AmountPaise => _amount > 0 ? Money.FromRupees(Math.Round(_amount, 2)) : 0;
     private long Extra => _chosen.Count > 0 ? AmountPaise - ChosenTotal : _pending.Count == 0 ? AmountPaise : 0;
 
     // What the amount does, shown under it as the user types.
     private string SplitText =>
-        _supplierId == 0 ? ""
+        _employeeMode ? (_employeeId == 0 ? "Choose an employee." : "This receipt reduces the selected employee's outstanding salary advance.")
+        : _supplierId == 0 ? ""
         : _pending.Count == 0 ? "Nothing pending: the whole amount is kept as an advance and pays the next invoices."
         : _chosen.Count == 0 ? "Tick the invoices this receipt pays."
         : AmountPaise > ChosenTotal ? $"₹{Money.Format(ChosenTotal)} pays the {_chosen.Count} selected invoice{(_chosen.Count == 1 ? "" : "s")} · ₹{Money.Format(AmountPaise - ChosenTotal)} kept as advance for the next trips."
@@ -255,17 +276,21 @@
         _from = _today.AddDays(-30);
         _to = _today.AddDays(1);
         _suppliers = await Suppliers.ListActiveAsync();
+        _employees = await EmployeeAdvances.ActiveEmployeesAsync();
         _nextNo = await Svc.PeekNextNumberAsync();
     }
 
-    private async Task OnSupplierChangedAsync()
+    private async Task OnRecipientChangedAsync()
     {
+        if (_employeeMode && _employeeId == 0 && _employees.Count > 0)
+            _employeeId = _employees[0].Id;
         _chosen.Clear();
         _open = false;
         _find = null;
-        _pending = _supplierId == 0 ? [] : await Svc.PendingInvoicesAsync(PartyType.Supplier, _supplierId);
-        _advanceAvailable = _supplierId == 0 ? 0 : await Svc.AdvanceAvailableAsync(PartyType.Supplier, _supplierId);
-        _amount = 0;
+        _pending = !_employeeMode && _supplierId != 0 ? await Svc.PendingInvoicesAsync(PartyType.Supplier, _supplierId) : [];
+        _advanceAvailable = !_employeeMode && _supplierId != 0 ? await Svc.AdvanceAvailableAsync(PartyType.Supplier, _supplierId) : 0;
+        _employeeOutstanding = _employeeMode && _employeeId != 0 ? await EmployeeAdvances.EmployeeBalanceAsync(_employeeId) : 0;
+        _amount = _employeeMode ? Money.ToRupees(_employeeOutstanding) : 0;
     }
 
     // Ticking invoices fills the amount with their total; it can then be changed (more = advance).
@@ -288,6 +313,8 @@
             {
                 PartyType = PartyType.Supplier,
                 PartyId = _supplierId,
+                IsEmployee = _employeeMode,
+                SalesPersonId = _employeeId,
                 Mode = _mode,
                 Amount = Money.ToRupees(AmountPaise),
                 Narration = string.IsNullOrWhiteSpace(_narration) && _chosen.Count > 0 ? "Invoices " + string.Join(", ", Chosen.Select(c => c.DisplayNo)) : _narration,
@@ -298,10 +325,10 @@
             {
                 var extra = Extra;
                 ShowOk($"Receipt {VoucherNumbers.Plain(_nextNo)} saved for ₹{Money.Format(Money.FromRupees(form.Amount))}."
-                    + (extra > 0 ? $" ₹{Money.Format(extra)} is kept as advance and pays the next invoices automatically." : ""));
+                    + (_employeeMode ? " Recorded against the employee's salary advance." : extra > 0 ? $" ₹{Money.Format(extra)} is kept as advance and pays the next invoices automatically." : ""));
                 _narration = null;
                 _nextNo = await Svc.PeekNextNumberAsync();
-                await OnSupplierChangedAsync();
+                await OnRecipientChangedAsync();
             }
             else ShowError(result.Error!);
         }
@@ -323,14 +350,26 @@
         _historyError = null;
         try
         {
-            _history = await Svc.HistoryAsync(new ReceiptFilter(_from, _to,
-                Mode: _filterMode == "" ? null : Enum.Parse<PaymentMode>(_filterMode),
-                Status: _filterStatus == "" ? null : Enum.Parse<VoucherStatus>(_filterStatus)));
+            if (_from == default || _to == default)
+            {
+                if (_today == default) _today = DateOnly.FromDateTime(IndianTime.ToIst(Clock.GetUtcNow().UtcDateTime));
+                if (_from == default) _from = _today.AddDays(-30);
+                if (_to == default) _to = _today.AddDays(1);
+            }
+            var mode = Enum.TryParse<PaymentMode>(_filterMode, out var m) ? m : (PaymentMode?)null;
+            var status = Enum.TryParse<VoucherStatus>(_filterStatus, out var st) ? st : (VoucherStatus?)null;
+            _history = await Svc.HistoryAsync(new ReceiptFilter(_from, _to, Mode: mode, Status: status));
         }
-        catch (Exception)
+        catch (WaterBilling.Services.Security.NotAllowedException)
         {
             _history = [];
-            _historyError = "The receipts could not be loaded. Please try again.";
+            _historyError = "Your session has expired or you do not have permission. Please sign in again.";
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Could not load receipt history between {From} and {To}.", _from, _to);
+            _history = [];
+            _historyError = $"The receipts could not be loaded ({ex.GetType().Name}: {ex.Message}). Please try again.";
         }
         finally { _historyLoading = false; }
     }
@@ -342,6 +381,6 @@
         _historyMessage = result.Ok ? $"Receipt {VoucherNumbers.Plain(r.DisplayNo)} cancelled." : result.Error;
         _cancelId = null;
         await LoadHistoryAsync();
-        if (result.Ok && _supplierId != 0) await OnSupplierChangedAsync();
+        if (result.Ok && (_supplierId != 0 || _employeeId != 0)) await OnRecipientChangedAsync();
     }
 }

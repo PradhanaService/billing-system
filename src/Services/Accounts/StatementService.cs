@@ -101,10 +101,22 @@ public class StatementService(IDbContextFactory<AppDbContext> dbFactory, ICurren
         foreach (var e in lines)
         {
             balance += e.DebitPaise - e.CreditPaise;
-            result.Add(new StatementLine(e.EntryDate, e.ValueDate, e.Particulars, e.ReferenceNo, e.DebitPaise, e.CreditPaise, balance));
+            var particulars = req.Kind == StatementKind.Account && req.Id == SystemAccounts.AdvanceSalary
+                ? EmployeeAdvanceParticulars(e.Particulars) : e.Particulars;
+            result.Add(new StatementLine(e.EntryDate, e.ValueDate, particulars, e.ReferenceNo, e.DebitPaise, e.CreditPaise, balance));
         }
         return new Statement(title, subject, req.From, req.To, req.SortByValueDate, opening, result,
             lines.Sum(e => e.DebitPaise), lines.Sum(e => e.CreditPaise), balance);
+    }
+
+    private static string EmployeeAdvanceParticulars(string particulars)
+    {
+        foreach (var prefix in new[] { "Salary advance to ", "Salary advance paid to ", "Salary advance repayment - " })
+        {
+            var index = particulars.LastIndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+            if (index >= 0) return particulars[..index] + prefix + "Employee";
+        }
+        return particulars;
     }
 
     // The same statement as a printable table (FR-LED-11: same columns in PDF).

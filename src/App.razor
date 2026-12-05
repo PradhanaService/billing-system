@@ -9,8 +9,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
-    <link rel="stylesheet" href="app.css" />
-    <link rel="stylesheet" href="WaterBilling.styles.css" />
+    <link rel="stylesheet" href="app.css?v=@AssetVersion" />
+    <link rel="stylesheet" href="WaterBilling.styles.css?v=@AssetVersion" />
     <HeadOutlet @rendermode="PageRenderMode" />
 </head>
 
@@ -24,6 +24,9 @@
 @code {
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
+
+    private static readonly string AssetVersion =
+        typeof(App).Assembly.ManifestModule.ModuleVersionId.ToString("N")[..8];
 
     private IComponentRenderMode? PageRenderMode =>
         HttpContext.Request.Path.StartsWithSegments("/account") ? null : InteractiveServer;
