@@ -108,9 +108,14 @@ public class ReceiptService(IDbContextFactory<AppDbContext> dbFactory, ICurrentU
             var chosen = open.Where(o => wanted.Contains(o.Invoice.Id)).ToList();
             if (chosen.Count != wanted.Count)
                 return Result<long>.Fail("One of the chosen invoices is no longer pending for this party. Choose the invoices again.");
+            // Use money already held as an advance against these invoices first. The new receipt
+            // only needs to cover the balance, so reports and the ledger remain tied to the
+            // original receipt that brought the advance in.
+            foreach (var (invoice, _) in chosen.OrderBy(o => o.Invoice.InvoiceNo))
+                await Advances.ApplyToAsync(db, invoice, allowPartial: true);
             var total = chosen.Sum(o => o.Invoice.AmountPaise - o.Invoice.AllocatedPaise);
             if (amount < total)
-                return Result<long>.Fail($"Part payments are not accepted: the amount must be at least the total of the selected invoices (₹{Money.Format(total)}). Untick an invoice or receive the full amount.");
+                return Result<long>.Fail($"After redeeming available advance, the amount must cover the remaining selected invoices (₹{Money.Format(total)}). Untick an invoice or receive the full amount.");
             open = chosen;
         }
         var allocations = Allocate(open, amount);

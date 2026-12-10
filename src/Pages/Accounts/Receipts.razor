@@ -9,10 +9,9 @@
 @inject EmployeeAdvanceService EmployeeAdvances
 @inject ILogger<Receipts> Logger
 
-@* Receipt (final design, Nov 2026): money received from a supplier, set against the supplier's
-   pending invoices. The user ticks one or more invoices in "Pending invoices" (a supplier often pays
-   several at once); the Amount starts at their total and can be changed (client scenario, Nov 2026):
-   more than the total keeps the rest as an ADVANCE, used automatically by the supplier's next invoices;
+@* Receipt: money received from a supplier, set against the supplier's pending invoices. The user ticks
+   one or more invoices; available advance is redeemed first and the Amount covers the remaining payable.
+   Any excess receipt stays as an advance for later invoices;
    less is not accepted (no part payments, client decision). A supplier with nothing pending can pay an advance.
    No Reference No. box (client decision). A saved receipt is never edited: it is cancelled with a
    reason, from the Receipt History pop-up, which also shows which invoices each receipt paid. *@
@@ -121,15 +120,18 @@
             <div class="field">
                 <label>Selected invoices</label>
                 <table class="data">
-                    <thead><tr><th>Invoice</th><th>Date</th><th>Vehicle</th><th class="num">Due (₹)</th><th></th></tr></thead>
+                    <thead><tr><th>Invoice</th><th>Date</th><th>Vehicle</th><th class="num">Total due (₹)</th><th class="num">Advance redeemed (₹)</th><th class="num">Remaining payable (₹)</th><th></th></tr></thead>
                     <tbody>
                         @foreach (var p in Chosen)
                         {
-                            <tr><td>Invoice @p.DisplayNo</td><td>@IndianTime.FormatDate(p.Date)</td><td>@p.VehicleCode · @p.VehicleNo</td><td class="num">@Money.Format(p.DuePaise)</td>
+                            <tr><td>Invoice @p.DisplayNo</td><td>@IndianTime.FormatDate(p.Date)</td><td>@p.VehicleCode · @p.VehicleNo</td>
+                                <td class="num">@Money.Format(p.DuePaise)</td><td class="num">−@Money.Format(AdvanceFor(p))</td>
+                                <td class="num"><b>@Money.Format(p.DuePaise - AdvanceFor(p))</b></td>
                                 <td class="right"><button class="icon-btn" aria-label="Remove invoice @p.DisplayNo" @onclick="() => Toggle(p.Id)"><Icon Name="x" Size="14" /></button></td></tr>
                         }
                     </tbody>
-                    <tfoot><tr><td colspan="3">Total</td><td class="num">@Money.Format(ChosenTotal)</td><td></td></tr></tfoot>
+                    <tfoot><tr><td colspan="3">Total</td><td class="num">@Money.Format(ChosenTotal)</td>
+                        <td class="num">−@Money.Format(AdvanceToRedeem)</td><td class="num">@Money.Format(RemainingAfterAdvance)</td><td></td></tr></tfoot>
                 </table>
             </div>
         }
@@ -139,7 +141,7 @@
         <div class="field">
             <label for="amount">Amount received (₹)*</label>
             <input id="amount" type="number" min="0" step="0.01" class="strong" @bind="_amount" @bind:event="oninput" />
-            <small id="split" class="@(Extra > 0 ? "ok-note" : _chosen.Count > 0 && AmountPaise < ChosenTotal ? "bad-note" : "")">@SplitText</small>
+            <small id="split" class="@(Extra > 0 ? "ok-note" : _chosen.Count > 0 && AmountPaise < RemainingAfterAdvance ? "bad-note" : "")">@SplitText</small>
         </div>
         <div class="field">
             <label for="narr">Narration</label>
@@ -250,10 +252,24 @@
 
     private IEnumerable<PendingInvoice> Chosen => _pending.Where(p => _chosen.Contains(p.Id));
     private long ChosenTotal => Chosen.Sum(p => p.DuePaise);
+    private long AdvanceToRedeem => Math.Min(_advanceAvailable, ChosenTotal);
+    private long RemainingAfterAdvance => ChosenTotal - AdvanceToRedeem;
+    private long AdvanceFor(PendingInvoice invoice)
+    {
+        var left = _advanceAvailable;
+        foreach (var p in Chosen.OrderBy(p => InvoiceSortNumber(p.DisplayNo)))
+        {
+            var redeemed = Math.Min(left, p.DuePaise);
+            if (p.Id == invoice.Id) return redeemed;
+            left -= redeemed;
+        }
+        return 0;
+    }
+    private static long InvoiceSortNumber(string displayNo) => long.TryParse(displayNo, out var number) ? number : long.MaxValue;
     private bool AllChosen => _pending.Count > 0 && _chosen.Count == _pending.Count;
-    private bool CanSave => (_employeeMode ? _employeeId != 0 && AmountPaise <= _employeeOutstanding : _supplierId != 0 && (_pending.Count == 0 || (_chosen.Count > 0 && AmountPaise >= ChosenTotal))) && _amount > 0;
+    private bool CanSave => (_employeeMode ? _employeeId != 0 && AmountPaise <= _employeeOutstanding : _supplierId != 0 && (_pending.Count == 0 || (_chosen.Count > 0 && AmountPaise >= RemainingAfterAdvance))) && _amount > 0;
     private long AmountPaise => _amount > 0 ? Money.FromRupees(Math.Round(_amount, 2)) : 0;
-    private long Extra => _chosen.Count > 0 ? AmountPaise - ChosenTotal : _pending.Count == 0 ? AmountPaise : 0;
+    private long Extra => _chosen.Count > 0 ? Math.Max(0, AmountPaise - RemainingAfterAdvance) : _pending.Count == 0 ? AmountPaise : 0;
 
     // What the amount does, shown under it as the user types.
     private string SplitText =>
@@ -261,9 +277,9 @@
         : _supplierId == 0 ? ""
         : _pending.Count == 0 ? "Nothing pending: the whole amount is kept as an advance and pays the next invoices."
         : _chosen.Count == 0 ? "Tick the invoices this receipt pays."
-        : AmountPaise > ChosenTotal ? $"₹{Money.Format(ChosenTotal)} pays the {_chosen.Count} selected invoice{(_chosen.Count == 1 ? "" : "s")} · ₹{Money.Format(AmountPaise - ChosenTotal)} kept as advance for the next trips."
-        : AmountPaise < ChosenTotal ? $"Part payments are not accepted: receive at least ₹{Money.Format(ChosenTotal)} for the selected invoices, or untick one."
-        : AmountPaise == ChosenTotal ? $"Pays the {_chosen.Count} selected invoice{(_chosen.Count == 1 ? "" : "s")} in full."
+        : AmountPaise > RemainingAfterAdvance ? $"₹{Money.Format(AdvanceToRedeem)} advance redeemed · ₹{Money.Format(AmountPaise)} entered as amount received · invoices paid in full; ₹{Money.Format(AmountPaise - RemainingAfterAdvance)} excess kept as advance."
+        : AmountPaise < RemainingAfterAdvance ? $"₹{Money.Format(AdvanceToRedeem)} advance redeemed · enter at least ₹{Money.Format(RemainingAfterAdvance)} as amount received to pay the balance."
+        : AmountPaise == RemainingAfterAdvance ? $"₹{Money.Format(AdvanceToRedeem)} advance redeemed · ₹{Money.Format(AmountPaise)} amount received · selected invoices paid in full."
         : "";
     private IEnumerable<PendingInvoice> Visible => string.IsNullOrWhiteSpace(_find) ? _pending
         : _pending.Where(p => p.DisplayNo.Contains(_find.Trim(), StringComparison.OrdinalIgnoreCase)
@@ -293,14 +309,14 @@
         _amount = _employeeMode ? Money.ToRupees(_employeeOutstanding) : 0;
     }
 
-    // Ticking invoices fills the amount with their total; it can then be changed (more = advance).
-    private void Toggle(long id) { if (!_chosen.Remove(id)) _chosen.Add(id); _amount = ChosenTotal * 0.01m; }
+    // Ticking invoices fills the amount with their balance after available advance is redeemed.
+    private void Toggle(long id) { if (!_chosen.Remove(id)) _chosen.Add(id); _amount = RemainingAfterAdvance * 0.01m; }
 
     private void ToggleAll()
     {
         if (AllChosen) _chosen.Clear();
         else foreach (var p in _pending) _chosen.Add(p.Id);
-        _amount = ChosenTotal * 0.01m;   // "* 0.01m" keeps two decimals on screen, e.g. 150.00
+        _amount = RemainingAfterAdvance * 0.01m;
     }
 
     private async Task SaveAsync()

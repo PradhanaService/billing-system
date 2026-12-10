@@ -121,7 +121,7 @@
                                         <dt>Mode</dt><dd>@x.Mode</dd>
                                         @if (x.Reference is not null) { <dt>Reference</dt><dd>@x.Reference</dd> }
                                         <dt>Receipt amount</dt><dd>₹@Money.Format(x.ReceiptAmountPaise)</dd>
-                                        <dt>Paid to this invoice</dt><dd><b>₹@Money.Format(x.PaidToThisInvoicePaise)</b>@(x.FromAdvance ? " (from advance)" : "")</dd>
+                                        @if (x.FromAdvance)`r`n                                        {`r`n                                            <dt>Advance redeemed</dt><dd><b>₹@Money.Format(x.PaidToThisInvoicePaise)</b></dd>`r`n                                        }`r`n                                        else`r`n                                        {`r`n                                            <dt>Paid from receipt</dt><dd><b>₹@Money.Format(x.PaidToThisInvoicePaise)</b></dd>`r`n                                        }
                                         <dt>Created by</dt><dd>@x.CreatedBy</dd>
                                     </dl>
                                 }
